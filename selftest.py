@@ -24,12 +24,15 @@ if TEST_DB.exists():
 os.environ["DB_PATH"] = str(TEST_DB)
 os.environ["BOT_TOKEN"] = "000000:test-token"
 os.environ["TIMEZONE"] = "Europe/Moscow"
+# Тесты идут на SQLite: убираем возможный DATABASE_URL из окружения/шелла.
+os.environ.pop("DATABASE_URL", None)
 
 from app import db  # noqa: E402
 from app.handlers.add import _guess_category, parse_quick, save_operation  # noqa: E402
 from app.handlers.history import build_history_text  # noqa: E402
 from app.handlers.stats import render_stats  # noqa: E402
 from app.handlers import build_router  # noqa: E402
+from app.storage import BACKEND, describe  # noqa: E402
 from app.utils.money import format_money, parse_amount  # noqa: E402
 from app.utils.timeutil import today_local, utc_now_iso  # noqa: E402
 
@@ -81,6 +84,10 @@ def test_parse_quick() -> None:
 
 async def test_database() -> None:
     print("\n[database]")
+    check("бэкенд по умолчанию", BACKEND, "sqlite")
+    check("описание хранилища", describe().startswith("sqlite"), True)
+    print(f"       {describe()}")
+
     await db.init_db()
     await db.ensure_default_categories(1)
 

@@ -1,0 +1,66 @@
+"""Слой хранения данных.
+
+Бэкенд выбирается автоматически:
+
+* задан ``DATABASE_URL`` → PostgreSQL (Neon, Supabase, любой Postgres);
+* иначе → SQLite-файл ``wallet.db`` рядом с проектом.
+
+Хендлеры работают с публичным фасадом ``app/db.py`` и не знают, какая база
+используется: набор функций у обоих бэкендов одинаковый.
+"""
+
+from __future__ import annotations
+
+from app.storage.base import (
+    BACKEND,
+    DATABASE_URL,
+    DB_PATH,
+    DEFAULT_CATEGORIES,
+    FALLBACK_CATEGORY,
+    describe,
+)
+
+if BACKEND == "postgres":
+    from app.storage import postgres as _backend
+else:
+    from app.storage import sqlite as _backend
+
+add_category = _backend.add_category
+add_operation = _backend.add_operation
+all_operations = _backend.all_operations
+close = _backend.close
+delete_category = _backend.delete_category
+delete_operation = _backend.delete_operation
+ensure_default_categories = _backend.ensure_default_categories
+get_category = _backend.get_category
+get_operation = _backend.get_operation
+healthcheck = _backend.healthcheck
+init_db = _backend.init_db
+list_categories = _backend.list_categories
+list_operations = _backend.list_operations
+totals = _backend.totals
+totals_by_category = _backend.totals_by_category
+
+__all__ = [
+    "BACKEND",
+    "DATABASE_URL",
+    "DB_PATH",
+    "DEFAULT_CATEGORIES",
+    "FALLBACK_CATEGORY",
+    "describe",
+    "add_category",
+    "add_operation",
+    "all_operations",
+    "close",
+    "delete_category",
+    "delete_operation",
+    "ensure_default_categories",
+    "get_category",
+    "get_operation",
+    "healthcheck",
+    "init_db",
+    "list_categories",
+    "list_operations",
+    "totals",
+    "totals_by_category",
+]

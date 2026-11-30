@@ -23,9 +23,11 @@ from aiogram.types import ErrorEvent, Message
 
 from app.bot import create_bot
 from app.config import get_settings
-from app.db import DB_PATH, init_db
+from app.db import close as close_db
+from app.db import init_db
 from app.handlers import build_router
 from app.state import set_error, set_polling, set_username
+from app.storage import describe
 from app.webserver import start_health_server
 
 logger = logging.getLogger(__name__)
@@ -116,7 +118,7 @@ async def main() -> None:
 
     settings = get_settings()
     await init_db()
-    logger.info("База данных: %s", DB_PATH)
+    logger.info("База данных: %s", describe())
 
     bot = create_bot()
     dispatcher = Dispatcher(storage=MemoryStorage())
@@ -138,6 +140,7 @@ async def main() -> None:
     finally:
         if web_runner is not None:
             await web_runner.cleanup()
+        await close_db()
         await bot.session.close()
 
 
