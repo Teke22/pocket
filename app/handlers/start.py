@@ -1,0 +1,61 @@
+"""Команды /start, /help и кнопка «Помощь»."""
+
+from __future__ import annotations
+
+import html
+
+from aiogram import F, Router
+from aiogram.filters import Command, CommandStart
+from aiogram.types import Message
+
+from app import db
+from app.keyboards import BTN_HELP, main_menu
+
+router = Router(name="start")
+
+HELP_TEXT = """<b>Что я умею</b>
+
+Записываю доходы и расходы и считаю итоги за день, неделю, месяц, год и всё время.
+
+<b>Кнопки меню</b>
+➕ <b>Доход</b> — записать поступление
+➖ <b>Расход</b> — записать трату
+📊 <b>Статистика</b> — итоги по периодам и категориям
+📜 <b>История</b> — последние 10 операций, любую можно удалить
+🗂 <b>Категории</b> — свои категории доходов и расходов
+
+<b>Быстрый ввод одной строкой</b>
+<code>-350 обед</code> — расход 350
+<code>+50000 зарплата</code> — доход 50 000
+<code>расход 1200 такси</code> / <code>доход 3000 подработка</code>
+
+<b>Команды</b>
+/income — добавить доход
+/expense — добавить расход
+/stats — статистика за сегодня
+/balance — баланс за всё время
+/history — история операций
+/export — выгрузка всех операций в CSV
+/cancel — отменить текущий ввод
+"""
+
+
+@router.message(CommandStart())
+async def cmd_start(message: Message) -> None:
+    await db.ensure_default_categories(message.from_user.id)
+
+    name = html.escape(message.from_user.first_name or "друг")
+    await message.answer(
+        f"Привет, <b>{name}</b>! 👋\n\n"
+        "Я карманный бухгалтер: записываю доходы и расходы и считаю итоги.\n\n"
+        "Запишите первую операцию кнопками ниже или одной строкой:\n"
+        "<code>-350 обед</code> — это расход 350 ₽.\n\n"
+        "Все подсказки — кнопка <b>ℹ️ Помощь</b>.",
+        reply_markup=main_menu(),
+    )
+
+
+@router.message(Command("help"))
+@router.message(F.text == BTN_HELP)
+async def cmd_help(message: Message) -> None:
+    await message.answer(HELP_TEXT, reply_markup=main_menu())

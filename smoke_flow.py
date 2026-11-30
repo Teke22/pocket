@@ -1,0 +1,302 @@
+"""Сквозной смоук-тест бота без сети и без реального Telegram-токена.
+
+Поднимает настоящий Dispatcher с настоящими хендлерами, но подменяет
+сетевую сессию. Прогоняет сценарии: /start, быстрый ввод, пошаговый ввод,
+статистика, история, категории, экспорт.
+
+Запуск:  .venv\\Scripts\\python smoke_flow.py
+"""
+
+from __future__ import annotations
+
+import asyncio
+import os
+import sys
+from datetime import datetime, timezone
+from pathlib import Path
+
+try:
+    sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+except AttributeError:  # pragma: no cover
+    pass
+
+SMOKE_DB = Path("smoke.db")
+for suffix in ("", "-wal", "-shm"):
+    path = Path(str(SMOKE_DB) + suffix)
+    if path.exists():
+        path.unlink()
+
+os.environ["DB_PATH"] = str(SMOKE_DB)
+os.environ["BOT_TOKEN"] = "42:smoke-token"
+os.environ["TIMEZONE"] = "Europe/Moscow"
+
+from aiogram import Bot, Dispatcher  # noqa: E402
+from aiogram.client.default import DefaultBotProperties  # noqa: E402
+from aiogram.client.session.base import BaseSession  # noqa: E402
+from aiogram.enums import ParseMode  # noqa: E402
+from aiogram.fsm.storage.memory import MemoryStorage  # noqa: E402
+from aiogram.types import CallbackQuery, Chat, Message, Update, User  # noqa: E402
+
+from app.db import init_db, list_operations, totals  # noqa: E402
+from app.handlers import build_router  # noqa: E402
+
+BOT_ID = 42
+CHAT_ID = 100500
+BOT_TOKEN = "42:smoke-token"
+
+USER = User(id=CHAT_ID, is_bot=False, first_name="Тест")
+CHAT = Chat(id=CHAT_ID, type="private")
+
+FAILED: list[str] = []
+
+
+class FakeSession(BaseSession):
+    """Сессия-заглушка: запоминает вызовы API и возвращает фейковые ответы."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.calls: list[object] = []
+
+    async def close(self) -> None:
+        return None
+
+    async def stream_content(self, *args, **kwargs):  # noqa: ANN002, ANN003
+        yield b""
+
+    async def make_request(self, bot, method, timeout=None):  # noqa: ANN001, ANN003
+        self.calls.append(method)
+        name = type(method).__name__
+
+        if name == "GetMe":
+            return User(id=BOT_ID, is_bot=True, first_name="SmokeBot", username="smoke_bot")
+
+        if name in {
+            "SendMessage",
+            "SendDocument",
+            "EditMessageText",
+            "EditMessageCaption",
+            "EditMessageReplyMarkup",
+        }:
+            message = Message(
+                message_id=len(self.calls) + 1,
+                date=datetime.now(timezone.utc),
+                chat=CHAT,
+            )
+            return message.as_(bot)
+
+        return True
+
+    # helpers ------------------------------------------------------------- #
+
+    def last_text(self) -> str:
+        for method in reversed(self.calls):
+            text = getattr(method, "text", None)
+            if isinstance(text, str) and text:
+                return text
+        return ""
+
+    def last_markup(self):
+        for method in reversed(self.calls):
+            markup = getattr(method, "reply_markup", None)
+            if markup is not None:
+                return markup
+        return None
+
+
+def check(name: str, condition: bool, extra: str = "") -> None:
+    if condition:
+        print(f"  ok   {name}")
+    else:
+        FAILED.append(name)
+        print(f"  FAIL {name} {extra}")
+
+
+class Flow:
+    """Помощник для подачи апдейтов в dispatcher."""
+
+    def __init__(self, dispatcher: Dispatcher, bot: Bot, session: FakeSession) -> None:
+        self.dispatcher = dispatcher
+        self.bot = bot
+        self.session = session
+        self.counter = 0
+
+    def _next_id(self) -> int:
+        self.counter += 1
+        return self.counter
+
+    async def text(self, text: str) -> None:
+        message = Message(
+            message_id=self._next_id(),
+            date=datetime.now(timezone.utc),
+            chat=CHAT,
+            from_user=USER,
+            text=text,
+        )
+        await self.dispatcher.feed_update(
+            self.bot, Update(update_id=self._next_id(), message=message)
+        )
+
+    async def callback(self, data: str, with_message: bool = False) -> None:
+        source = Message(
+            message_id=self._next_id(),
+            date=datetime.now(timezone.utc),
+            chat=CHAT,
+            from_user=USER,
+            text="заглушка",
+        ).as_(self.bot)
+
+        callback = CallbackQuery(
+            id=f"cb-{self._next_id()}",
+            from_user=USER,
+            chat_instance="smoke",
+            data=data,
+            message=source if with_message else source,
+        )
+        await self.dispatcher.feed_update(
+            self.bot, Update(update_id=self._next_id(), callback_query=callback)
+        )
+
+
+def find_callback_data(markup, prefix: str) -> str | None:
+    if markup is None:
+        return None
+    for row in getattr(markup, "inline_keyboard", []) or []:
+        for button in row:
+            data = getattr(button, "callback_data", None)
+            if data and data.startswith(prefix):
+                return data
+    return None
+
+
+async def test_health_server() -> None:
+    """Проверяет HTTP-порт для Render (health-check)."""
+    import aiohttp
+
+    from app.webserver import start_health_server
+
+    port = 8099
+    runner = await start_health_server(port)
+    try:
+        async with aiohttp.ClientSession() as client:
+            async with client.get(f"http://127.0.0.1:{port}/health") as response:
+                payload = await response.json()
+                check("health-check 200", response.status == 200, str(response.status))
+                check("health-check тело", payload.get("status") == "ok", str(payload))
+    finally:
+        await runner.cleanup()
+
+
+async def main() -> None:
+    await init_db()
+
+    session = FakeSession()
+    bot = Bot(
+        token=BOT_TOKEN,
+        default=DefaultBotProperties(parse_mode=ParseMode.HTML),
+        session=session,
+    )
+    dispatcher = Dispatcher(storage=MemoryStorage())
+    dispatcher.include_router(build_router())
+    flow = Flow(dispatcher, bot, session)
+
+    print("\n[/start]")
+    await flow.text("/start")
+    check("приветствие", "Привет" in session.last_text(), session.last_text()[:80])
+
+    print("\n[быстрый ввод]")
+    await flow.text("-350 обед")
+    check("подтверждение расхода", "Расход записан" in session.last_text(), session.last_text()[:80])
+    check("категория определилась", "🍔 Еда" in session.last_text())
+
+    await flow.text("+50000 зарплата")
+    check("подтверждение дохода", "Доход записан" in session.last_text())
+    check("категория дохода", "💼 Зарплата" in session.last_text())
+
+    await flow.text("привет")
+    check("непонятный текст → подсказка", "Не понял" in session.last_text())
+
+    print("\n[пошаговый ввод: доход кнопкой]")
+    await flow.text("➕ Доход")
+    check("просит сумму", "Введите сумму" in session.last_text())
+
+    await flow.text("1000")
+    check("просит категорию", "Выберите категорию" in session.last_text())
+
+    category_payload = find_callback_data(session.last_markup(), "add:cat:")
+    check("есть кнопки категорий", category_payload is not None)
+
+    await flow.callback(category_payload or "add:cat:1", with_message=True)
+    check("просит комментарий", "комментарий" in session.last_text())
+
+    await flow.callback("add:skip", with_message=True)
+    check("доход записан после пропуска", "Доход записан" in session.last_text())
+
+    print("\n[статистика]")
+    await flow.text("📊 Статистика")
+    stats_text = session.last_text()
+    check("заголовок статистики", "Итоги" in stats_text, stats_text[:80])
+    check("доходы в статистике", "51 000,00" in stats_text, stats_text[:120])
+    check("баланс в статистике", "Баланс" in stats_text)
+
+    await flow.callback("stats:month")
+    check("переключение периода", "за месяц" in session.last_text(), session.last_text()[:80])
+
+    print("\n[история]")
+    await flow.text("📜 История")
+    history_text = session.last_text()
+    check("история не пуста", "Последние операции" in history_text)
+    delete_payload = find_callback_data(session.last_markup(), "hist:del:")
+    check("есть кнопки удаления", delete_payload is not None)
+
+    before = len(await list_operations(CHAT_ID, limit=50))
+    await flow.callback(delete_payload or "hist:del:1")
+    after = len(await list_operations(CHAT_ID, limit=50))
+    check("удаление из истории", after == before - 1, f"{before} → {after}")
+
+    print("\n[категории]")
+    await flow.text("🗂 Категории")
+    check("меню категорий", "Категории" in session.last_text(), session.last_text()[:80])
+
+    await flow.callback("cat:list:expense")
+    check("список категорий расходов", "Категории расходов" in session.last_text())
+
+    await flow.callback("cat:new:expense")
+    check("просит название", "название" in session.last_text())
+
+    await flow.text("🍕 Фастфуд")
+    check("категория добавлена", "добавлена" in session.last_text(), session.last_text()[:80])
+
+    print("\n[/export]")
+    calls_before = len(session.calls)
+    await flow.text("/export")
+    documents = [
+        call for call in session.calls[calls_before:] if type(call).__name__ == "SendDocument"
+    ]
+    check("отправлен CSV", len(documents) == 1)
+
+    print("\n[данные]")
+    summary = await totals(CHAT_ID)
+    check("итоговый доход", summary["income"] > 0, str(summary))
+    check("итоговый расход", summary["expense"] == 35000, str(summary))
+
+    await test_health_server()
+    await bot.session.close()
+
+    print("\n" + "=" * 60)
+    if FAILED:
+        print(f"ПРОВАЛЕНО ПРОВЕРОК: {len(FAILED)}")
+        for name in FAILED:
+            print(f" - {name}")
+        raise SystemExit(1)
+
+    print("Смоук-тест пройден ✅")
+
+
+if __name__ == "__main__":
+    try:
+        asyncio.run(main())
+    finally:
+        for suffix in ("", "-wal", "-shm"):
+            path = Path(str(SMOKE_DB) + suffix)
+            if path.exists():
+                path.unlink()

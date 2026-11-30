@@ -1,0 +1,40 @@
+# Платный вариант для Render: background worker + постоянный диск.
+#
+# Почему так лучше, чем web service на free:
+#  - worker не «засыпает» и не требует HTTP-порта;
+#  - диск сохраняет wallet.db между деплоями и рестартами;
+#  - нет двойного запуска поллинга (нельзя держать web + worker с одним токеном
+#    одновременно — Telegram вернёт 409 Conflict).
+#
+# Использование: замените содержимое корневого render.yaml этим файлом
+# (или скопируйте сервис в свой render.yaml) и задеплойте Blueprint.
+# Тариф: Starter (~$7/мес) — worker + 1 ГБ диска.
+
+services:
+  - type: worker
+    name: pocket-wallet-bot
+    runtime: python
+    plan: starter
+    region: frankfurt
+    branch: main
+    autoDeploy: true
+    buildCommand: pip install --upgrade pip && pip install -r requirements.txt
+    startCommand: python run.py
+    envVars:
+      - key: PYTHON_VERSION
+        value: "3.12.8"
+      - key: PYTHONUNBUFFERED
+        value: "1"
+      - key: TIMEZONE
+        value: Europe/Moscow
+      - key: CURRENCY_SYMBOL
+        value: "₽"
+      # База на примонтированном диске — переживает деплой и рестарт.
+      - key: DB_PATH
+        value: /var/data/wallet.db
+      - key: BOT_TOKEN
+        sync: false
+    disk:
+      name: wallet-data
+      mountPath: /var/data
+      sizeGB: 1

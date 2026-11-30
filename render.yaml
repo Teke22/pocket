@@ -1,0 +1,35 @@
+# Render Blueprint: телеграм-бот «карманный бухгалтер» как web service.
+#
+# Деплой: Render Dashboard → New → Blueprint → выбрать этот репозиторий.
+# После создания сервиса задайте BOT_TOKEN в Environment (он не хранится в git).
+#
+# Важно про бесплатный план:
+#  - сервис «засыпает» через ~15 минут без HTTP-запросов (бот перестаёт
+#    отвечать до следующего запроса) — лечится пингом health-check по cron;
+#  - диск недоступен, файл wallet.db живёт до следующего деплоя/рестарта.
+# Платный план (Starter) + диск → см. deploy/render-worker-disk.yaml.
+
+services:
+  - type: web
+    name: pocket-wallet-bot
+    runtime: python
+    plan: free
+    region: frankfurt
+    branch: main
+    autoDeploy: true
+    buildCommand: pip install --upgrade pip && pip install -r requirements.txt
+    startCommand: python run.py
+    healthCheckPath: /health
+    envVars:
+      - key: PYTHON_VERSION
+        value: "3.12.8"
+      - key: PYTHONUNBUFFERED
+        value: "1"
+      - key: TIMEZONE
+        value: Europe/Moscow
+      - key: CURRENCY_SYMBOL
+        value: "₽"
+      - key: DB_PATH
+        value: wallet.db
+      - key: BOT_TOKEN
+        sync: false
