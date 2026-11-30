@@ -2,12 +2,32 @@
 
 [![Deploy to Render](https://render.com/images/deploy-to-render-button.svg)](https://render.com/deploy?repo=https://github.com/Teke22/pocket)
 
-Пошаговая инструкция. Проект уже подготовлен: [`render.yaml`](render.yaml:1)
-(Blueprint), [`run.py`](run.py:1) умеет слушать `$PORT` для health-check,
-[`app/webserver.py`](app/webserver.py:1) отдаёт `/health`.
+## Текущий статус (задеплоено)
 
-Код уже лежит в `https://github.com/Teke22/pocket` (ветка `main`), поэтому
-шаги 1–2 из раздела ниже уже выполнены — можно сразу жать кнопку выше.
+| Что | Значение |
+|---|---|
+| Бот | **@my_pocket22_bot** |
+| Сервис | `pocket-wallet-bot` (`srv-dc6o4idg1s2s73d7mhv0`), web_service, план free, frankfurt |
+| URL | https://pocket-wallet-bot.onrender.com |
+| Health | https://pocket-wallet-bot.onrender.com/health → `{"status":"ok"}` |
+| Диагностика | https://pocket-wallet-bot.onrender.com/diag → `bot_username`, `polling`, `last_error` |
+| Логи | https://dashboard.render.com/web/srv-dc6o4idg1s2s73d7mhv0?tab=logs |
+
+Полезные команды (нужен `RENDER_API_KEY` из Dashboard → Account Settings → API Keys):
+
+```bat
+set RENDER_API_KEY=rnd_xxxxxxxx
+.venv\Scripts\python deploy\render_deploy.py    :: обновить переменные и передеплоить
+.venv\Scripts\python deploy\render_status.py    :: конфиг, деплои, /health, /diag
+```
+
+`render_deploy.py` берёт `BOT_TOKEN` из `.env` или из переменной окружения,
+поэтому смена токена — это правка `.env` + запуск скрипта (без дашборда).
+
+Ниже — исходная пошаговая инструкция (актуальна при пересоздании сервиса).
+Проект подготовлен: [`render.yaml`](render.yaml:1) (Blueprint),
+[`run.py`](run.py:1) слушает `$PORT`, [`app/webserver.py`](app/webserver.py:1)
+отдаёт `/health` и `/diag`.
 
 ---
 

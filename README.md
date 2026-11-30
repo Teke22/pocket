@@ -149,12 +149,16 @@ rem сквозной прогон всех хендлеров (FSM, статис
 
 ## Деплой на Render.com
 
+**Бот уже работает:** [@my_pocket22_bot](https://t.me/my_pocket22_bot) ·
+health https://pocket-wallet-bot.onrender.com/health ·
+диагностика https://pocket-wallet-bot.onrender.com/diag
+
 Проект готов к Render: есть Blueprint [`render.yaml`](render.yaml:1), `run.py`
 поднимает HTTP-порт из `$PORT` с `/health`, а базу можно положить на
-постоянный диск. Полная инструкция — [`DEPLOY_RENDER.md`](DEPLOY_RENDER.md:1),
-кратко:
+постоянный диск. Полная инструкция и текущий статус — в
+[`DEPLOY_RENDER.md`](DEPLOY_RENDER.md:1). Кратко:
 
-1. Запушить репозиторий на GitHub (**приватный**, `.env` не коммитится).
+1. Запушить репозиторий на GitHub (`.env` не коммитится).
 2. Render → **New → Blueprint** → выбрать репозиторий.
 3. Задать переменную `BOT_TOKEN` в Environment.
 4. Открыть `https://<сервис>.onrender.com/health` — должно быть
