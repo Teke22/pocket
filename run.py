@@ -63,7 +63,10 @@ async def run_bot(bot: Bot, dispatcher: Dispatcher, retry: bool = True) -> None:
             set_username(me.username)
             logger.info("Бот запущен: @%s", me.username)
 
-            await bot.delete_webhook(drop_pending_updates=True)
+            # drop_pending_updates=False: сообщения, отправленные пока инстанс
+            # спал (free-план Render), обработаются после пробуждения, а не
+            # потеряются.
+            await bot.delete_webhook(drop_pending_updates=False)
             set_polling(True)
             set_error(None)
 
