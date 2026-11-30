@@ -44,6 +44,13 @@ def set_access(
     STATE["allowed_usernames"] = sorted(allowed_usernames or ())
 
 
+def _mask(value: str) -> str:
+    """``dimitrov_d8`` → ``d***8``."""
+    if len(value) <= 3:
+        return "***"
+    return f"{value[0]}***{value[-1]}"
+
+
 def snapshot() -> dict[str, object]:
     """Копия состояния, безопасная для JSON."""
     data: dict[str, object] = {
@@ -54,7 +61,8 @@ def snapshot() -> dict[str, object]:
         "last_error": STATE["last_error"],
         "access": {
             "restricted": STATE["access_restricted"],
-            "usernames": STATE["allowed_usernames"],
+            # Публичный эндпоинт: показываем маску, а не полные username.
+            "usernames": [_mask(str(name)) for name in STATE["allowed_usernames"]],
             "ids_count": len(STATE["allowed_ids"]),
         },
     }
