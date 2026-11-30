@@ -1,8 +1,11 @@
-"""Мини-HTTP-сервер для Render (health-check и «keep alive»).
+"""Мини-HTTP-сервер для хостинга (Render): health-check и диагностика.
 
 Render для web-сервисов требует, чтобы процесс слушал порт из $PORT.
-Бот работает через long polling, поэтому HTTP-порт нужен только чтобы
-платформа видела живой сервис и не убивала его по таймауту.
+Бот работает через long polling, поэтому HTTP-порт нужен, чтобы платформа
+видела живой сервис:
+
+* ``/health`` — всегда 200, если процесс жив (это дёргает Render);
+* ``/diag``   — состояние бота: username, идёт ли polling, последняя ошибка.
 """
 
 from __future__ import annotations
@@ -11,13 +14,17 @@ import logging
 
 from aiohttp import web
 
+from app.state import snapshot
+
 logger = logging.getLogger(__name__)
 
 
 async def _health(request: web.Request) -> web.Response:
-    return web.json_response(
-        {"status": "ok", "service": "pocket-wallet-bot"},
-    )
+    return web.json_response({"status": "ok", "service": "pocket-wallet-bot"})
+
+
+async def _diag(request: web.Request) -> web.Response:
+    return web.json_response(snapshot())
 
 
 async def start_health_server(port: int) -> web.AppRunner:
@@ -25,6 +32,7 @@ async def start_health_server(port: int) -> web.AppRunner:
     app = web.Application()
     app.router.add_get("/", _health)
     app.router.add_get("/health", _health)
+    app.router.add_get("/diag", _diag)
 
     runner = web.AppRunner(app, access_log=None)
     await runner.setup()

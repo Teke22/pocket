@@ -1,8 +1,12 @@
 """Точка входа: запуск телеграм-бота «карманный бухгалтер».
 
-Локально запускается как обычный polling-процесс. На хостинге (Render web
-service) дополнительно поднимает HTTP-порт из $PORT для health-check, чтобы
-платформа не считала сервис упавшим.
+Локально работает как обычный polling-процесс. На хостинге (Render web service)
+дополнительно поднимает HTTP-порт из $PORT: ``/health`` для платформы и
+``/diag`` с состоянием бота.
+
+Сетевые ошибки и неверный токен не убивают процесс: бот пишет причину в лог и
+в ``/diag`` и повторяет попытку раз в минуту — сервис остаётся живым и
+диагностируемым.
 """
 
 from __future__ import annotations
@@ -12,8 +16,8 @@ import logging
 import os
 import sys
 
-from aiogram import Dispatcher
-from aiogram.exceptions import TelegramNetworkError
+from aiogram import Bot, Dispatcher
+from aiogram.exceptions import TelegramNetworkError, TelegramUnauthorizedError
 from aiogram.fsm.storage.memory import MemoryStorage
 from aiogram.types import ErrorEvent, Message
 
@@ -21,14 +25,18 @@ from app.bot import create_bot
 from app.config import get_settings
 from app.db import DB_PATH, init_db
 from app.handlers import build_router
+from app.state import set_error, set_polling, set_username
 from app.webserver import start_health_server
 
 logger = logging.getLogger(__name__)
+
+RETRY_DELAY = 60
 
 
 async def on_error(event: ErrorEvent) -> None:
     """Логируем падения, чтобы бот не «молчал»."""
     logger.error("Ошибка при обработке апдейта", exc_info=event.exception)
+    set_error(f"{type(event.exception).__name__}: {event.exception}")
 
     update = event.update
     message: Message | None = update.message or (
@@ -41,6 +49,60 @@ async def on_error(event: ErrorEvent) -> None:
             )
         except Exception:  # noqa: BLE001 — сообщение могло быть недоступно
             pass
+
+
+async def run_bot(bot: Bot, dispatcher: Dispatcher, retry: bool = True) -> None:
+    """Запускает polling с перезапуском при сетевых/авторизационных сбоях.
+
+    ``retry=False`` (локальный запуск) — при ошибке сразу выходим с понятным
+    сообщением, чтобы не крутить бесконечные попытки в консоли.
+    """
+    while True:
+        try:
+            me = await bot.get_me()
+            set_username(me.username)
+            logger.info("Бот запущен: @%s", me.username)
+
+            await bot.delete_webhook(drop_pending_updates=True)
+            set_polling(True)
+            set_error(None)
+
+            await dispatcher.start_polling(bot, handle_signals=False)
+            set_polling(False)
+            logger.warning("Polling остановлен штатно — выходим")
+            return
+        except TelegramUnauthorizedError as error:
+            set_polling(False)
+            set_error(
+                "Токен не принят Telegram (Unauthorized). "
+                "Проверьте BOT_TOKEN в переменных окружения сервиса."
+            )
+            logger.error("Токен не принят Telegram: %s", error)
+            if not retry:
+                raise RuntimeError("токен не принят Telegram (Unauthorized)") from error
+            await asyncio.sleep(RETRY_DELAY)
+        except TelegramNetworkError as error:
+            set_polling(False)
+            set_error(f"Нет связи с api.telegram.org: {error}")
+            logger.error(
+                "Нет связи с api.telegram.org (%s). Нужен VPN/прокси (PROXY_URL) "
+                "или сеть недоступна. Повтор через %s с.",
+                error,
+                RETRY_DELAY,
+            )
+            if not retry:
+                raise RuntimeError(f"нет связи с api.telegram.org ({error})") from error
+            await asyncio.sleep(RETRY_DELAY)
+        except asyncio.CancelledError:
+            set_polling(False)
+            raise
+        except Exception as error:  # noqa: BLE001
+            set_polling(False)
+            set_error(f"{type(error).__name__}: {error}")
+            logger.exception("Неожиданная ошибка в polling — повтор через %s с", RETRY_DELAY)
+            if not retry:
+                raise
+            await asyncio.sleep(RETRY_DELAY)
 
 
 async def main() -> None:
@@ -64,24 +126,12 @@ async def main() -> None:
     # Render (web service) передаёт порт в $PORT и ждёт, что мы его слушаем.
     web_runner = None
     port = (os.getenv("PORT") or "").strip()
-    if port.isdigit():
+    hosted = port.isdigit()
+    if hosted:
         web_runner = await start_health_server(int(port))
 
     try:
-        me = await bot.get_me()
-        logger.info("Бот запущен: @%s", me.username)
-
-        await bot.delete_webhook(drop_pending_updates=True)
-        await dispatcher.start_polling(bot)
-    except TelegramNetworkError as error:
-        logger.error(
-            "Нет связи с api.telegram.org (%s).\n"
-            "Похоже, доступ к Telegram заблокирован или нет интернета.\n"
-            "Включите VPN либо задайте прокси в .env, например:\n"
-            "  PROXY_URL=socks5://user:pass@host:1080",
-            error,
-        )
-        sys.exit(1)
+        await run_bot(bot, dispatcher, retry=hosted)
     finally:
         if web_runner is not None:
             await web_runner.cleanup()

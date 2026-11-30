@@ -182,6 +182,11 @@ async def test_health_server() -> None:
                 payload = await response.json()
                 check("health-check 200", response.status == 200, str(response.status))
                 check("health-check тело", payload.get("status") == "ok", str(payload))
+
+            async with client.get(f"http://127.0.0.1:{port}/diag") as response:
+                diag = await response.json()
+                check("diag 200", response.status == 200, str(response.status))
+                check("diag содержит uptime", "uptime_seconds" in diag, str(diag))
     finally:
         await runner.cleanup()
 
