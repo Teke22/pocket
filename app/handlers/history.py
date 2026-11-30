@@ -1,4 +1,4 @@
-"""История операций, удаление и экспорт в CSV."""
+"""История операций (для своего раздела и для раздела «Жена»), удаление и экспорт."""
 
 from __future__ import annotations
 
@@ -11,6 +11,7 @@ from aiogram.types import BufferedInputFile, CallbackQuery, Message
 
 from app import db
 from app.keyboards import BTN_HISTORY, history_kb, main_menu
+from app.storage import DEFAULT_PROFILE, PROFILE_WIFE, PROFILES
 from app.utils.money import CURRENCY, format_money
 from app.utils.timeutil import short_datetime, to_local, today_local
 
@@ -19,14 +20,21 @@ router = Router(name="history")
 HISTORY_LIMIT = 10
 
 
-def build_history_text(operations: list[dict]) -> str:
+def build_history_text(
+    operations: list[dict],
+    profile: str = DEFAULT_PROFILE,
+) -> str:
+    title = "📜 <b>Последние операции</b>"
+    if profile != DEFAULT_PROFILE:
+        title = f"👩 <b>Последние операции — {PROFILES.get(profile, profile)}</b>"
+
     if not operations:
         return (
             "📜 История пуста.\n\n"
             "Запишите операцию кнопками ➕ / ➖ или строкой вроде <code>-350 обед</code>."
         )
 
-    lines = ["📜 <b>Последние операции</b>", ""]
+    lines = [title, ""]
     for op in operations:
         icon = "➕" if op["type"] == "income" else "➖"
         line = (
@@ -52,24 +60,42 @@ async def show_history(message: Message) -> None:
     )
 
 
-@router.callback_query(F.data.startswith("hist:del:"))
+@router.callback_query(F.data == "wife:history")
+async def wife_history(call: CallbackQuery) -> None:
+    operations = await db.list_operations(
+        call.from_user.id, limit=HISTORY_LIMIT, profile=PROFILE_WIFE
+    )
+    await call.answer()
+    await call.message.answer(
+        build_history_text(operations, PROFILE_WIFE),
+        reply_markup=history_kb(operations, prefix="whist") if operations else None,
+    )
+
+
+@router.callback_query(F.data.startswith("hist:del:") | F.data.startswith("whist:del:"))
 async def delete_operation(call: CallbackQuery) -> None:
+    parts = call.data.split(":")
     try:
-        op_id = int(call.data.split(":")[2])
+        op_id = int(parts[2])
     except (IndexError, ValueError):
         await call.answer("Не понял операцию", show_alert=True)
         return
+
+    profile = DEFAULT_PROFILE if parts[0] == "hist" else PROFILE_WIFE
+    prefix = "hist" if profile == DEFAULT_PROFILE else "whist"
 
     deleted = await db.delete_operation(call.from_user.id, op_id)
     if not deleted:
         await call.answer("Операция уже удалена", show_alert=True)
         return
 
-    operations = await db.list_operations(call.from_user.id, limit=HISTORY_LIMIT)
+    operations = await db.list_operations(
+        call.from_user.id, limit=HISTORY_LIMIT, profile=profile
+    )
     await call.answer("Удалено")
     await call.message.edit_text(
-        build_history_text(operations),
-        reply_markup=history_kb(operations) if operations else None,
+        build_history_text(operations, profile),
+        reply_markup=history_kb(operations, prefix=prefix) if operations else None,
     )
 
 
@@ -81,15 +107,18 @@ async def export_csv(message: Message) -> None:
         return
 
     buffer = io.StringIO()
-    buffer.write("дата;время;тип;сумма;валюта;категория;комментарий\n")
+    buffer.write("дата;время;раздел;тип;сумма;валюта;категория;комментарий\n")
     for op in operations:
         moment = to_local(op["created_at"])
         day = moment.strftime("%d.%m.%Y")
         clock = moment.strftime("%H:%M")
+        profile = PROFILES.get(op.get("profile") or DEFAULT_PROFILE, "Я")
         op_type = "доход" if op["type"] == "income" else "расход"
         amount = f"{op['amount'] / 100:.2f}".replace(".", ",")
         note = (op["note"] or "").replace(";", ",").replace("\n", " ")
-        buffer.write(f"{day};{clock};{op_type};{amount};{CURRENCY};{op['category']};{note}\n")
+        buffer.write(
+            f"{day};{clock};{profile};{op_type};{amount};{CURRENCY};{op['category']};{note}\n"
+        )
 
     payload = ("\ufeff" + buffer.getvalue()).encode("utf-8")
     document = BufferedInputFile(payload, filename=f"operations-{today_local().isoformat()}.csv")

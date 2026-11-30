@@ -20,7 +20,7 @@ BTN_EXPENSE = "➖ Расход"
 BTN_STATS = "📊 Статистика"
 BTN_HISTORY = "📜 История"
 BTN_CATEGORIES = "🗂 Категории"
-BTN_CLEAR = "🧹 Очистить всё"
+BTN_WIFE = "👩 Жена"
 BTN_HELP = "ℹ️ Помощь"
 BTN_CANCEL = "❌ Отмена"
 
@@ -38,17 +38,29 @@ def main_menu() -> ReplyKeyboardMarkup:
     kb = ReplyKeyboardBuilder()
     kb.row(KeyboardButton(text=BTN_INCOME), KeyboardButton(text=BTN_EXPENSE))
     kb.row(KeyboardButton(text=BTN_STATS), KeyboardButton(text=BTN_HISTORY))
-    kb.row(KeyboardButton(text=BTN_CATEGORIES), KeyboardButton(text=BTN_CLEAR))
+    kb.row(KeyboardButton(text=BTN_CATEGORIES), KeyboardButton(text=BTN_WIFE))
     kb.row(KeyboardButton(text=BTN_HELP))
     return kb.as_markup(resize_keyboard=True, input_field_placeholder="Сумма и комментарий…")
 
 
 def clear_confirm_kb() -> InlineKeyboardMarkup:
-    """Подтверждение полной очистки данных."""
+    """Подтверждение полной очистки данных (кнопка есть только у /clear)."""
     kb = InlineKeyboardBuilder()
     kb.button(text="🧨 Да, удалить всё", callback_data="clear:confirm")
     kb.button(text="◀️ Отмена", callback_data="clear:cancel")
     kb.adjust(1)
+    return kb.as_markup()
+
+
+def wife_section_kb() -> InlineKeyboardMarkup:
+    """Панель раздела «Жена»."""
+    kb = InlineKeyboardBuilder()
+    kb.button(text="➕ Доход жены", callback_data="wife:add:income")
+    kb.button(text="➖ Расход жены", callback_data="wife:add:expense")
+    kb.button(text="📊 Статистика", callback_data="wife:stats")
+    kb.button(text="📜 История", callback_data="wife:history")
+    kb.button(text="◀️ Закрыть", callback_data="wife:close")
+    kb.adjust(2, 2, 1)
     return kb.as_markup()
 
 
@@ -76,24 +88,27 @@ def comment_kb() -> InlineKeyboardMarkup:
     return kb.as_markup()
 
 
-def periods_kb(active: str = "day") -> InlineKeyboardMarkup:
-    """Переключатель периода в статистике."""
+def periods_kb(active: str = "day", prefix: str = "stats") -> InlineKeyboardMarkup:
+    """Переключатель периода в статистике (``prefix`` — для раздела жены)."""
     kb = InlineKeyboardBuilder()
     for key, title in PERIOD_BUTTONS:
         label = f"• {title} •" if key == active else title
-        kb.button(text=label, callback_data=f"stats:{key}")
+        kb.button(text=label, callback_data=f"{prefix}:{key}")
     kb.adjust(3)
     return kb.as_markup()
 
 
-def history_kb(operations: Iterable[dict[str, Any]]) -> InlineKeyboardMarkup:
+def history_kb(
+    operations: Iterable[dict[str, Any]],
+    prefix: str = "hist",
+) -> InlineKeyboardMarkup:
     """Кнопки удаления для каждой операции в истории."""
     kb = InlineKeyboardBuilder()
     for op in operations:
         icon = "➕" if op["type"] == "income" else "➖"
         kb.button(
             text=f"❌ {short_datetime(op['created_at'])} · {icon} {format_money(op['amount'])}",
-            callback_data=f"hist:del:{op['id']}",
+            callback_data=f"{prefix}:del:{op['id']}",
         )
     kb.adjust(1)
     return kb.as_markup()

@@ -42,6 +42,12 @@ DEFAULT_CATEGORIES: dict[str, list[str]] = {
 
 FALLBACK_CATEGORY = "📦 Прочее"
 
+#: Разделы учёта: личные операции и операции жены. Данные не смешиваются.
+PROFILE_ME = "me"
+PROFILE_WIFE = "wife"
+DEFAULT_PROFILE = PROFILE_ME
+PROFILES: dict[str, str] = {PROFILE_ME: "💰 Я", PROFILE_WIFE: "👩 Жена"}
+
 
 def describe() -> str:
     """Короткое описание хранилища для логов (без логина и пароля)."""

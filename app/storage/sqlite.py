@@ -8,7 +8,7 @@ from typing import Any, AsyncIterator
 
 import aiosqlite
 
-from app.storage.base import DB_PATH, DEFAULT_CATEGORIES
+from app.storage.base import DB_PATH, DEFAULT_CATEGORIES, DEFAULT_PROFILE
 
 SCHEMA = """
 PRAGMA journal_mode = WAL;
@@ -25,6 +25,7 @@ CREATE TABLE IF NOT EXISTS categories (
 CREATE TABLE IF NOT EXISTS operations (
     id         INTEGER PRIMARY KEY AUTOINCREMENT,
     user_id    INTEGER NOT NULL,
+    profile    TEXT    NOT NULL DEFAULT 'me',
     type       TEXT    NOT NULL CHECK (type IN ('income', 'expense')),
     amount     INTEGER NOT NULL CHECK (amount > 0),
     category   TEXT    NOT NULL,
@@ -32,9 +33,13 @@ CREATE TABLE IF NOT EXISTS operations (
     created_at TEXT    NOT NULL,
     local_date TEXT    NOT NULL
 );
+"""
 
-CREATE INDEX IF NOT EXISTS idx_operations_user_date
-    ON operations (user_id, local_date);
+INDEXES = """
+DROP INDEX IF EXISTS idx_operations_user_date;
+
+CREATE INDEX IF NOT EXISTS idx_operations_user_profile_date
+    ON operations (user_id, profile, local_date);
 
 CREATE INDEX IF NOT EXISTS idx_categories_user
     ON categories (user_id, type);
@@ -53,14 +58,26 @@ async def connect() -> AsyncIterator[aiosqlite.Connection]:
         await db.close()
 
 
+async def _migrate(db: aiosqlite.Connection) -> None:
+    """Досоздаёт колонку ``profile`` в старых базах."""
+    cursor = await db.execute("PRAGMA table_info(operations)")
+    columns = {row["name"] for row in await cursor.fetchall()}
+    if "profile" not in columns:
+        await db.execute(
+            "ALTER TABLE operations ADD COLUMN profile TEXT NOT NULL DEFAULT 'me'"
+        )
+
+
 async def init_db() -> None:
-    """Создаёт таблицы и индексы, если их ещё нет."""
+    """Создаёт таблицы/индексы и мигрирует старую схему."""
     parent = Path(DB_PATH).expanduser().parent
     if str(parent) not in {"", "."}:
         parent.mkdir(parents=True, exist_ok=True)
 
     async with connect() as db:
         await db.executescript(SCHEMA)
+        await _migrate(db)
+        await db.executescript(INDEXES)
 
 
 async def healthcheck() -> dict[str, Any]:
@@ -77,15 +94,14 @@ async def close() -> None:
 
 async def selftest_write() -> bool:
     """Проверка записи: вставка → чтение → удаление служебной операции."""
-    stamp = "1970-01-01T00:00:00+00:00"
     async with connect() as db:
         cursor = await db.execute(
             """
             INSERT INTO operations
-                (user_id, type, amount, category, note, created_at, local_date)
-            VALUES (?, 'expense', 1, 'selftest', 'selftest', ?, '1970-01-01')
+                (user_id, profile, type, amount, category, note, created_at, local_date)
+            VALUES (-1, 'me', 'expense', 1, 'selftest', 'selftest', ?, '1970-01-01')
             """,
-            (-1, stamp),
+            ("1970-01-01T00:00:00+00:00",),
         )
         op_id = int(cursor.lastrowid or 0)
 
@@ -176,15 +192,16 @@ async def add_operation(
     note: str | None,
     created_at: str,
     local_date: str,
+    profile: str = DEFAULT_PROFILE,
 ) -> int:
     async with connect() as db:
         cursor = await db.execute(
             """
             INSERT INTO operations
-                (user_id, type, amount, category, note, created_at, local_date)
-            VALUES (?, ?, ?, ?, ?, ?, ?)
+                (user_id, profile, type, amount, category, note, created_at, local_date)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
             """,
-            (user_id, op_type, amount, category, note, created_at, local_date),
+            (user_id, profile, op_type, amount, category, note, created_at, local_date),
         )
         return int(cursor.lastrowid or 0)
 
@@ -208,23 +225,28 @@ async def delete_operation(user_id: int, op_id: int) -> bool:
         return cursor.rowcount > 0
 
 
-async def count_operations(user_id: int) -> int:
+async def count_operations(user_id: int, profile: str | None = None) -> int:
     async with connect() as db:
-        cursor = await db.execute(
-            "SELECT COUNT(*) FROM operations WHERE user_id = ?", (user_id,)
-        )
+        if profile is None:
+            cursor = await db.execute(
+                "SELECT COUNT(*) FROM operations WHERE user_id = ?", (user_id,)
+            )
+        else:
+            cursor = await db.execute(
+                "SELECT COUNT(*) FROM operations WHERE user_id = ? AND profile = ?",
+                (user_id, profile),
+            )
         row = await cursor.fetchone()
     return int(row[0] if row else 0)
 
 
-async def clear_all(user_id: int) -> dict[str, int]:
-    """Удаляет все операции и категории пользователя, возвращает счётчики.
-
-    Категории после этого заново создаются из стандартного набора.
-    """
+async def clear_all(user_id: int, profile: str | None = None) -> dict[str, int]:
+    """Удаляет операции (и категории, если чистим всё), возвращает счётчики."""
     async with connect() as db:
         cursor = await db.execute(
-            "SELECT COUNT(*) FROM operations WHERE user_id = ?", (user_id,)
+            "SELECT COUNT(*) FROM operations WHERE user_id = ?"
+            + ("" if profile is None else " AND profile = ?"),
+            (user_id,) if profile is None else (user_id, profile),
         )
         operations = int((await cursor.fetchone())[0] or 0)
 
@@ -233,28 +255,42 @@ async def clear_all(user_id: int) -> dict[str, int]:
         )
         categories = int((await cursor.fetchone())[0] or 0)
 
-        await db.execute("DELETE FROM operations WHERE user_id = ?", (user_id,))
-        await db.execute("DELETE FROM categories WHERE user_id = ?", (user_id,))
+        if profile is None:
+            await db.execute("DELETE FROM operations WHERE user_id = ?", (user_id,))
+            await db.execute("DELETE FROM categories WHERE user_id = ?", (user_id,))
+        else:
+            await db.execute(
+                "DELETE FROM operations WHERE user_id = ? AND profile = ?",
+                (user_id, profile),
+            )
 
-    await ensure_default_categories(user_id)
-    return {"operations": operations, "categories": categories}
+    if profile is None:
+        await ensure_default_categories(user_id)
+        return {"operations": operations, "categories": categories}
+
+    return {"operations": operations, "categories": 0}
 
 
-async def list_operations(user_id: int, limit: int = 10) -> list[dict[str, Any]]:
+async def list_operations(
+    user_id: int,
+    limit: int = 10,
+    profile: str = DEFAULT_PROFILE,
+) -> list[dict[str, Any]]:
     async with connect() as db:
         cursor = await db.execute(
             """
             SELECT * FROM operations
-            WHERE user_id = ?
+            WHERE user_id = ? AND profile = ?
             ORDER BY created_at DESC, id DESC
             LIMIT ?
             """,
-            (user_id, limit),
+            (user_id, profile, limit),
         )
         return [dict(row) for row in await cursor.fetchall()]
 
 
 async def all_operations(user_id: int) -> list[dict[str, Any]]:
+    """Все операции пользователя по обоим разделам — для экспорта."""
     async with connect() as db:
         cursor = await db.execute(
             "SELECT * FROM operations WHERE user_id = ? ORDER BY created_at ASC, id ASC",
@@ -267,6 +303,7 @@ async def totals(
     user_id: int,
     start: str | None = None,
     end: str | None = None,
+    profile: str = DEFAULT_PROFILE,
 ) -> dict[str, int]:
     async with connect() as db:
         cursor = await db.execute(
@@ -274,11 +311,12 @@ async def totals(
             SELECT type, SUM(amount) AS total
             FROM operations
             WHERE user_id = :user_id
+              AND profile = :profile
               AND (:start IS NULL OR local_date >= :start)
               AND (:end IS NULL OR local_date <= :end)
             GROUP BY type
             """,
-            {"user_id": user_id, "start": start, "end": end},
+            {"user_id": user_id, "profile": profile, "start": start, "end": end},
         )
         rows = await cursor.fetchall()
 
@@ -294,6 +332,7 @@ async def totals_by_category(
     user_id: int,
     start: str | None = None,
     end: str | None = None,
+    profile: str = DEFAULT_PROFILE,
 ) -> list[dict[str, Any]]:
     async with connect() as db:
         cursor = await db.execute(
@@ -301,12 +340,13 @@ async def totals_by_category(
             SELECT type, category, SUM(amount) AS total, COUNT(*) AS cnt
             FROM operations
             WHERE user_id = :user_id
+              AND profile = :profile
               AND (:start IS NULL OR local_date >= :start)
               AND (:end IS NULL OR local_date <= :end)
             GROUP BY type, category
             ORDER BY total DESC
             """,
-            {"user_id": user_id, "start": start, "end": end},
+            {"user_id": user_id, "profile": profile, "start": start, "end": end},
         )
         return [
             {

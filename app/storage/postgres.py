@@ -9,7 +9,7 @@ from typing import Any
 
 import asyncpg
 
-from app.storage.base import DATABASE_URL, DEFAULT_CATEGORIES
+from app.storage.base import DATABASE_URL, DEFAULT_CATEGORIES, DEFAULT_PROFILE
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS categories (
@@ -23,6 +23,7 @@ CREATE TABLE IF NOT EXISTS categories (
 CREATE TABLE IF NOT EXISTS operations (
     id         BIGSERIAL PRIMARY KEY,
     user_id    BIGINT NOT NULL,
+    profile    TEXT   NOT NULL DEFAULT 'me',
     type       TEXT   NOT NULL CHECK (type IN ('income', 'expense')),
     amount     BIGINT NOT NULL CHECK (amount > 0),
     category   TEXT   NOT NULL,
@@ -31,8 +32,13 @@ CREATE TABLE IF NOT EXISTS operations (
     local_date TEXT   NOT NULL
 );
 
-CREATE INDEX IF NOT EXISTS idx_operations_user_date
-    ON operations (user_id, local_date);
+-- Миграция старых баз: колонка раздела (me / wife).
+ALTER TABLE operations ADD COLUMN IF NOT EXISTS profile TEXT NOT NULL DEFAULT 'me';
+
+DROP INDEX IF EXISTS idx_operations_user_date;
+
+CREATE INDEX IF NOT EXISTS idx_operations_user_profile_date
+    ON operations (user_id, profile, local_date);
 
 CREATE INDEX IF NOT EXISTS idx_categories_user
     ON categories (user_id, type);
@@ -119,8 +125,8 @@ async def selftest_write() -> bool:
     op_id = await pool.fetchval(
         """
         INSERT INTO operations
-            (user_id, type, amount, category, note, created_at, local_date)
-        VALUES (-1, 'expense', 1, 'selftest', 'selftest', $1, '1970-01-01')
+            (user_id, profile, type, amount, category, note, created_at, local_date)
+        VALUES (-1, 'me', 'expense', 1, 'selftest', 'selftest', $1, '1970-01-01')
         RETURNING id
         """,
         "1970-01-01T00:00:00+00:00",
@@ -211,16 +217,18 @@ async def add_operation(
     note: str | None,
     created_at: str,
     local_date: str,
+    profile: str = DEFAULT_PROFILE,
 ) -> int:
     pool = await get_pool()
     row = await pool.fetchrow(
         """
         INSERT INTO operations
-            (user_id, type, amount, category, note, created_at, local_date)
-        VALUES ($1, $2, $3, $4, $5, $6, $7)
+            (user_id, profile, type, amount, category, note, created_at, local_date)
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
         RETURNING id
         """,
         user_id,
+        profile,
         op_type,
         amount,
         category,
@@ -251,47 +259,70 @@ async def delete_operation(user_id: int, op_id: int) -> bool:
     return status.endswith(" 1")
 
 
-async def count_operations(user_id: int) -> int:
+async def count_operations(user_id: int, profile: str | None = None) -> int:
     pool = await get_pool()
-    total = await pool.fetchval("SELECT COUNT(*) FROM operations WHERE user_id = $1", user_id)
+    if profile is None:
+        total = await pool.fetchval(
+            "SELECT COUNT(*) FROM operations WHERE user_id = $1", user_id
+        )
+    else:
+        total = await pool.fetchval(
+            "SELECT COUNT(*) FROM operations WHERE user_id = $1 AND profile = $2",
+            user_id,
+            profile,
+        )
     return int(total or 0)
 
 
-async def clear_all(user_id: int) -> dict[str, int]:
-    """Удаляет все операции и категории пользователя, возвращает счётчики."""
+async def clear_all(user_id: int, profile: str | None = None) -> dict[str, int]:
+    """Удаляет операции (и категории, если чистим всё), возвращает счётчики."""
     pool = await get_pool()
-    operations = int(
-        await pool.fetchval("SELECT COUNT(*) FROM operations WHERE user_id = $1", user_id) or 0
+    operations = await count_operations(user_id, profile)
+
+    if profile is None:
+        categories = int(
+            await pool.fetchval(
+                "SELECT COUNT(*) FROM categories WHERE user_id = $1", user_id
+            )
+            or 0
+        )
+        async with pool.acquire() as conn:
+            async with conn.transaction():
+                await conn.execute("DELETE FROM operations WHERE user_id = $1", user_id)
+                await conn.execute("DELETE FROM categories WHERE user_id = $1", user_id)
+        await ensure_default_categories(user_id)
+        return {"operations": operations, "categories": categories}
+
+    await pool.execute(
+        "DELETE FROM operations WHERE user_id = $1 AND profile = $2",
+        user_id,
+        profile,
     )
-    categories = int(
-        await pool.fetchval("SELECT COUNT(*) FROM categories WHERE user_id = $1", user_id) or 0
-    )
-
-    async with pool.acquire() as conn:
-        async with conn.transaction():
-            await conn.execute("DELETE FROM operations WHERE user_id = $1", user_id)
-            await conn.execute("DELETE FROM categories WHERE user_id = $1", user_id)
-
-    await ensure_default_categories(user_id)
-    return {"operations": operations, "categories": categories}
+    return {"operations": operations, "categories": 0}
 
 
-async def list_operations(user_id: int, limit: int = 10) -> list[dict[str, Any]]:
+async def list_operations(
+    user_id: int,
+    limit: int = 10,
+    profile: str = DEFAULT_PROFILE,
+) -> list[dict[str, Any]]:
     pool = await get_pool()
     rows = await pool.fetch(
         """
         SELECT * FROM operations
-        WHERE user_id = $1
+        WHERE user_id = $1 AND profile = $2
         ORDER BY created_at DESC, id DESC
-        LIMIT $2
+        LIMIT $3
         """,
         user_id,
+        profile,
         int(limit),
     )
     return [dict(row) for row in rows]
 
 
 async def all_operations(user_id: int) -> list[dict[str, Any]]:
+    """Все операции пользователя по обоим разделам — для экспорта."""
     pool = await get_pool()
     rows = await pool.fetch(
         "SELECT * FROM operations WHERE user_id = $1 ORDER BY created_at ASC, id ASC",
@@ -304,6 +335,7 @@ async def totals(
     user_id: int,
     start: str | None = None,
     end: str | None = None,
+    profile: str = DEFAULT_PROFILE,
 ) -> dict[str, int]:
     pool = await get_pool()
     rows = await pool.fetch(
@@ -311,11 +343,13 @@ async def totals(
         SELECT type, SUM(amount)::bigint AS total
         FROM operations
         WHERE user_id = $1
-          AND ($2::text IS NULL OR local_date >= $2)
-          AND ($3::text IS NULL OR local_date <= $3)
+          AND profile = $2
+          AND ($3::text IS NULL OR local_date >= $3)
+          AND ($4::text IS NULL OR local_date <= $4)
         GROUP BY type
         """,
         user_id,
+        profile,
         start,
         end,
     )
@@ -332,6 +366,7 @@ async def totals_by_category(
     user_id: int,
     start: str | None = None,
     end: str | None = None,
+    profile: str = DEFAULT_PROFILE,
 ) -> list[dict[str, Any]]:
     pool = await get_pool()
     rows = await pool.fetch(
@@ -339,12 +374,14 @@ async def totals_by_category(
         SELECT type, category, SUM(amount)::bigint AS total, COUNT(*)::int AS cnt
         FROM operations
         WHERE user_id = $1
-          AND ($2::text IS NULL OR local_date >= $2)
-          AND ($3::text IS NULL OR local_date <= $3)
+          AND profile = $2
+          AND ($3::text IS NULL OR local_date >= $3)
+          AND ($4::text IS NULL OR local_date <= $4)
         GROUP BY type, category
         ORDER BY total DESC
         """,
         user_id,
+        profile,
         start,
         end,
     )

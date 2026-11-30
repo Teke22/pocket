@@ -1,4 +1,4 @@
-"""Добавление доходов и расходов (кнопками и одной строкой)."""
+"""Добавление доходов и расходов (кнопками, из раздела «Жена» и строкой)."""
 
 from __future__ import annotations
 
@@ -21,6 +21,7 @@ from app.keyboards import (
     comment_kb,
     main_menu,
 )
+from app.storage import DEFAULT_PROFILE, PROFILE_WIFE, PROFILES
 from app.utils.money import format_money, parse_amount
 from app.utils.timeutil import today_local, utc_now_iso
 
@@ -100,7 +101,11 @@ def _plain_name(category_name: str) -> str:
     return category_name.split(" ", 1)[-1].strip().lower()
 
 
-async def _guess_category(user_id: int, op_type: str, note: str | None) -> str:
+async def _guess_category(
+    user_id: int,
+    op_type: str,
+    note: str | None,
+) -> str:
     """Пытается подобрать категорию по тексту комментария."""
     categories = await db.list_categories(user_id, op_type)
     names = [category["name"] for category in categories]
@@ -130,12 +135,20 @@ async def _guess_category(user_id: int, op_type: str, note: str | None) -> str:
 # --------------------------------------------------------------------------- #
 
 
+def profile_prefix(profile: str) -> str:
+    """``👩 Жена · `` для чужого раздела, иначе пусто."""
+    if profile == DEFAULT_PROFILE:
+        return ""
+    return f"{PROFILES.get(profile, profile)} · "
+
+
 async def save_operation(
     user_id: int,
     op_type: str,
     amount: int,
     category: str,
     note: str | None,
+    profile: str = DEFAULT_PROFILE,
 ) -> str:
     """Пишет операцию в базу и возвращает текст подтверждения."""
     day = today_local()
@@ -147,18 +160,22 @@ async def save_operation(
         note=note,
         created_at=utc_now_iso(),
         local_date=day.isoformat(),
+        profile=profile,
     )
 
-    totals = await db.totals(user_id, start=day.isoformat(), end=day.isoformat())
+    totals = await db.totals(user_id, start=day.isoformat(), end=day.isoformat(), profile=profile)
     icon = "➕" if op_type == "income" else "➖"
     title = "Доход" if op_type == "income" else "Расход"
+    prefix = profile_prefix(profile)
 
-    lines = [f"{icon} <b>{title} записан:</b> {format_money(amount)} · {html.escape(category)}"]
+    lines = [
+        f"{prefix}{icon} <b>{title} записан:</b> {format_money(amount)} · {html.escape(category)}"
+    ]
     if note:
         lines.append(f"💬 {html.escape(note)}")
     lines.append("")
     lines.append(
-        "Сегодня: доходы "
+        f"{prefix}Сегодня: доходы "
         f"{format_money(totals['income'])}, расходы {format_money(totals['expense'])}, "
         f"баланс <b>{format_money(totals['balance'])}</b>"
     )
@@ -170,15 +187,22 @@ async def save_operation(
 # --------------------------------------------------------------------------- #
 
 
-async def _start_flow(message: Message, state: FSMContext, op_type: str) -> None:
+async def start_flow(
+    message: Message,
+    state: FSMContext,
+    op_type: str,
+    profile: str = DEFAULT_PROFILE,
+) -> None:
+    """Запускает ввод суммы для выбранного раздела."""
     await state.clear()
     await db.ensure_default_categories(message.from_user.id)
     await state.set_state(AddOperation.amount)
-    await state.update_data(op_type=op_type)
+    await state.update_data(op_type=op_type, profile=profile)
 
     word = "дохода" if op_type == "income" else "расхода"
+    prefix = profile_prefix(profile)
     await message.answer(
-        f"Введите сумму {word} числом — например <code>1500</code> или <code>1500,50</code>.",
+        f"{prefix}Введите сумму {word} числом — например <code>1500</code> или <code>1500,50</code>.",
         reply_markup=cancel_kb(),
     )
 
@@ -186,13 +210,28 @@ async def _start_flow(message: Message, state: FSMContext, op_type: str) -> None
 @router.message(Command("income"))
 @router.message(F.text == BTN_INCOME)
 async def income_start(message: Message, state: FSMContext) -> None:
-    await _start_flow(message, state, "income")
+    await start_flow(message, state, "income")
 
 
 @router.message(Command("expense"))
 @router.message(F.text == BTN_EXPENSE)
 async def expense_start(message: Message, state: FSMContext) -> None:
-    await _start_flow(message, state, "expense")
+    await start_flow(message, state, "expense")
+
+
+@router.callback_query(F.data.startswith("wife:add:"))
+async def wife_add_start(call: CallbackQuery, state: FSMContext) -> None:
+    op_type = call.data.split(":")[2]
+    if op_type not in {"income", "expense"}:
+        await call.answer("Неизвестный тип", show_alert=True)
+        return
+
+    await call.answer()
+    try:
+        await call.message.edit_reply_markup(reply_markup=None)
+    except Exception:  # noqa: BLE001
+        pass
+    await start_flow(call.message, state, op_type, PROFILE_WIFE)
 
 
 @router.message(StateFilter(AddOperation), F.text.in_(CANCEL_WORDS))
@@ -224,6 +263,7 @@ async def amount_entered(message: Message, state: FSMContext) -> None:
 
     data = await state.get_data()
     op_type = data.get("op_type", "expense")
+    profile = data.get("profile", DEFAULT_PROFILE)
     await state.update_data(amount=amount)
 
     categories = await db.list_categories(message.from_user.id, op_type)
@@ -233,7 +273,7 @@ async def amount_entered(message: Message, state: FSMContext) -> None:
 
     await state.set_state(AddOperation.category)
     await message.answer(
-        f"Сумма: <b>{format_money(amount)}</b>\nВыберите категорию:",
+        f"{profile_prefix(profile)}Сумма: <b>{format_money(amount)}</b>\nВыберите категорию:",
         reply_markup=categories_inline(categories),
     )
 
@@ -256,12 +296,13 @@ async def category_chosen(call: CallbackQuery, state: FSMContext) -> None:
         await call.answer("Эта категория для другого типа операции", show_alert=True)
         return
 
+    profile = data.get("profile", DEFAULT_PROFILE)
     await state.update_data(category=category["name"])
     await state.set_state(AddOperation.comment)
 
     await call.answer()
     await call.message.edit_text(
-        f"Сумма: <b>{format_money(int(data['amount']))}</b>\n"
+        f"{profile_prefix(profile)}Сумма: <b>{format_money(int(data['amount']))}</b>\n"
         f"Категория: <b>{html.escape(category['name'])}</b>\n\n"
         "Напишите комментарий или нажмите «Пропустить».",
         reply_markup=comment_kb(),
@@ -280,6 +321,7 @@ async def comment_entered(message: Message, state: FSMContext) -> None:
         amount=int(data.get("amount", 0)),
         category=data.get("category", db.FALLBACK_CATEGORY),
         note=note,
+        profile=data.get("profile", DEFAULT_PROFILE),
     )
     await message.answer(text, reply_markup=main_menu())
 
@@ -295,6 +337,7 @@ async def comment_skipped(call: CallbackQuery, state: FSMContext) -> None:
         amount=int(data.get("amount", 0)),
         category=data.get("category", db.FALLBACK_CATEGORY),
         note=None,
+        profile=data.get("profile", DEFAULT_PROFILE),
     )
 
     await call.answer("Записано")
@@ -322,7 +365,7 @@ async def quick_entry(message: Message) -> None:
                 "Записать операцию можно так:\n"
                 "<code>-350 обед</code> — расход\n"
                 "<code>+50000 зарплата</code> — доход\n\n"
-                "Или кнопками ➕ / ➖. Справка — /help",
+                "Для расходов жены — раздел <b>👩 Жена</b>. Справка — /help",
                 reply_markup=main_menu(),
             )
         return

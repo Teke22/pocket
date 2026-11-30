@@ -34,6 +34,8 @@ from app.handlers.history import build_history_text  # noqa: E402
 from app.handlers.stats import render_stats  # noqa: E402
 from app.handlers import build_router  # noqa: E402
 from app.storage import BACKEND, describe  # noqa: E402
+import app.storage.sqlite as sqlite_backend  # noqa: E402
+import aiosqlite  # noqa: E402
 from app.utils.money import format_money, parse_amount  # noqa: E402
 from app.utils.timeutil import today_local, utc_now_iso  # noqa: E402
 
@@ -169,6 +171,57 @@ async def test_database() -> None:
     check("категория по умолчанию", fallback, db.FALLBACK_CATEGORY)
 
 
+async def test_migration() -> None:
+    """Старая база без колонки profile должна мигрировать на «me»."""
+    print("\n[migration]")
+    legacy = Path("legacy.db")
+    for suffix in ("", "-wal", "-shm"):
+        path = Path(str(legacy) + suffix)
+        if path.exists():
+            path.unlink()
+
+    connection = await aiosqlite.connect(legacy)
+    await connection.executescript(
+        """
+        CREATE TABLE operations (
+            id         INTEGER PRIMARY KEY AUTOINCREMENT,
+            user_id    INTEGER NOT NULL,
+            type       TEXT    NOT NULL,
+            amount     INTEGER NOT NULL,
+            category   TEXT    NOT NULL,
+            note       TEXT,
+            created_at TEXT    NOT NULL,
+            local_date TEXT    NOT NULL
+        );
+        """
+    )
+    await connection.execute(
+        """
+        INSERT INTO operations (user_id, type, amount, category, created_at, local_date)
+        VALUES (1, 'expense', 100, '🍔 Еда', '2026-01-01T00:00:00+00:00', '2026-01-01')
+        """
+    )
+    await connection.commit()
+    await connection.close()
+
+    original_path = sqlite_backend.DB_PATH
+    sqlite_backend.DB_PATH = str(legacy)
+    try:
+        await sqlite_backend.init_db()
+        row = await sqlite_backend.get_operation(1, 1)
+        check("колонка profile добавлена", row is not None and row["profile"], "me")
+        totals = await sqlite_backend.totals(1, profile="me")
+        check("старая операция попала в «Я»", totals["expense"], 100)
+        wife_totals = await sqlite_backend.totals(1, profile="wife")
+        check("у жены пусто", wife_totals["expense"], 0)
+    finally:
+        sqlite_backend.DB_PATH = original_path
+        for suffix in ("", "-wal", "-shm"):
+            path = Path(str(legacy) + suffix)
+            if path.exists():
+                path.unlink()
+
+
 async def test_reports() -> None:
     print("\n[reports]")
     text = await render_stats(1, "day")
@@ -192,6 +245,7 @@ async def main() -> None:
     test_format_money()
     test_parse_quick()
     await test_database()
+    await test_migration()
     await test_reports()
 
     print("\n" + "=" * 60)

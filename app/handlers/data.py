@@ -1,4 +1,8 @@
-"""Управление данными: полная очистка операций и категорий."""
+"""Управление данными: полная очистка по команде /clear.
+
+Кнопки в меню нет специально — очистку нельзя нажать случайно, только ввести
+команду вручную (о ней написано в /help).
+"""
 
 from __future__ import annotations
 
@@ -8,13 +12,12 @@ from aiogram.fsm.context import FSMContext
 from aiogram.types import CallbackQuery, Message
 
 from app import db
-from app.keyboards import BTN_CLEAR, clear_confirm_kb, main_menu
+from app.keyboards import clear_confirm_kb, main_menu
 
 router = Router(name="data")
 
 
 @router.message(Command("clear"))
-@router.message(F.text == BTN_CLEAR)
 async def ask_clear(message: Message, state: FSMContext) -> None:
     await state.clear()
 
@@ -30,7 +33,7 @@ async def ask_clear(message: Message, state: FSMContext) -> None:
 
     await message.answer(
         "🧹 <b>Полная очистка данных</b>\n\n"
-        f"Будет удалено операций: <b>{operations}</b>.\n"
+        f"Будет удалено операций: <b>{operations}</b> (разделы «Я» и «Жена»).\n"
         "Категории вернутся к стандартному набору.\n\n"
         "⚠️ Действие необратимо. Если история нужна — сначала выгрузите её командой /export.",
         reply_markup=clear_confirm_kb(),

@@ -16,7 +16,19 @@ from pathlib import Path
 import sqlglot
 
 TARGET = Path(__file__).resolve().parent.parent / "app" / "storage" / "postgres.py"
-KEYWORDS = ("SELECT ", "INSERT ", "CREATE ", "DELETE ", "SHOW ")
+KEYWORDS = ("SELECT ", "INSERT ", "CREATE ", "DELETE ", "ALTER ", "DROP ", "SHOW ")
+
+
+def split_statements(script: str) -> list[str]:
+    """Режет скрипт на отдельные запросы, выкидывая SQL-комментарии."""
+    result: list[str] = []
+    for chunk in script.split(";"):
+        cleaned = "\n".join(
+            line for line in chunk.splitlines() if not line.strip().startswith("--")
+        ).strip()
+        if cleaned:
+            result.append(cleaned)
+    return result
 
 
 def sql_strings(source: str) -> list[str]:
@@ -41,7 +53,7 @@ def main() -> int:
         head = " ".join(statement.split())[:70]
         try:
             # Многооператорные скрипты (DDL) разбираем по одному.
-            for chunk in [s for s in statement.split(";") if s.strip()]:
+            for chunk in split_statements(statement):
                 sqlglot.parse_one(chunk, dialect="postgres")
         except Exception as error:  # noqa: BLE001
             failed += 1

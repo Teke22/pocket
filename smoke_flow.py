@@ -41,6 +41,9 @@ from aiogram.types import CallbackQuery, Chat, Message, Update, User  # noqa: E4
 
 from app.db import init_db, list_categories, list_operations, totals  # noqa: E402
 from app.handlers import build_router  # noqa: E402
+from app.handlers.add import save_operation  # noqa: E402
+from app.keyboards import BTN_WIFE  # noqa: E402
+from app.storage import PROFILE_WIFE  # noqa: E402
 
 BOT_ID = 42
 CHAT_ID = 100500
@@ -296,9 +299,48 @@ async def main() -> None:
     summary = await totals(CHAT_ID)
     check("итоговый доход", summary["income"] > 0, str(summary))
     check("итоговый расход", summary["expense"] == 35000, str(summary))
+    check("у жены пока пусто", (await totals(CHAT_ID, profile=PROFILE_WIFE))["expense"] == 0)
 
-    print("\n[очистка данных]")
-    await flow.text("🧹 Очистить всё")
+    print("\n[раздел «Жена»]")
+    await flow.text(BTN_WIFE)
+    check("панель жены", "Раздел «Жена»" in session.last_text(), session.last_text()[:80])
+
+    await flow.callback("wife:add:expense", with_message=True)
+    check("жена: просит сумму", "Введите сумму" in session.last_text())
+
+    await flow.text("500")
+    check("жена: просит категорию", "Выберите категорию" in session.last_text())
+
+    wife_category = find_callback_data(session.last_markup(), "add:cat:")
+    await flow.callback(wife_category or "add:cat:1", with_message=True)
+    await flow.callback("add:skip", with_message=True)
+    check("жена: расход записан", "Расход записан" in session.recent_texts(), session.recent_texts()[:80])
+
+    wife_totals = await totals(CHAT_ID, profile=PROFILE_WIFE)
+    check("жена: сумма 500", wife_totals["expense"] == 50000, str(wife_totals))
+    mine = await totals(CHAT_ID)
+    check("мои суммы не изменились", mine["expense"] == 35000, str(mine))
+
+    await flow.callback("wife:stats", with_message=True)
+    check("жена: статистика", "Жена — итоги" in session.last_text(), session.last_text()[:80])
+
+    await flow.callback("wstats:month", with_message=True)
+    check("жена: переключение периода", "за месяц" in session.last_text(), session.last_text()[:80])
+
+    await flow.callback("wife:history", with_message=True)
+    check("жена: история", "Последние операции" in session.last_text())
+    wife_delete = find_callback_data(session.last_markup(), "whist:del:")
+    check("жена: кнопки удаления", wife_delete is not None)
+
+    await flow.callback(wife_delete or "whist:del:1")
+    check("жена: операция удалена", (await totals(CHAT_ID, profile=PROFILE_WIFE))["expense"] == 0)
+    check("мои данные целы", (await totals(CHAT_ID))["expense"] == 35000)
+
+    # Готовим по операции в каждом разделе для проверки полной очистки.
+    await save_operation(CHAT_ID, "expense", 10000, "🍔 Еда", "жена-тест", profile=PROFILE_WIFE)
+
+    print("\n[очистка данных (/clear)]")
+    await flow.text("/clear")
     check("запрос подтверждения", "Полная очистка данных" in session.last_text(), session.last_text()[:80])
     check("есть кнопка отмены", find_callback_data(session.last_markup(), "clear:cancel") is not None)
 
@@ -306,13 +348,17 @@ async def main() -> None:
     check("отмена очистки", "отменена" in session.last_text(), session.last_text()[:80])
     check("данные на месте", len(await list_operations(CHAT_ID, limit=50)) > 0)
 
-    await flow.text("🧹 Очистить всё")
+    await flow.text("/clear")
     await flow.callback("clear:confirm", with_message=True)
     check("подтверждение очистки", "Данные очищены" in session.recent_texts(), session.recent_texts()[:80])
-    check("операций не осталось", len(await list_operations(CHAT_ID, limit=50)) == 0)
-    check("категории восстановлены", len(await list_categories(CHAT_ID, "expense")) > 0, True)
+    check("мой раздел пуст", len(await list_operations(CHAT_ID, limit=50)) == 0)
+    check(
+        "раздел жены тоже пуст",
+        len(await list_operations(CHAT_ID, limit=50, profile=PROFILE_WIFE)) == 0,
+    )
+    check("категории восстановлены", len(await list_categories(CHAT_ID, "expense")) > 0)
 
-    await flow.text("🧹 Очистить всё")
+    await flow.text("/clear")
     check("повторная очистка не нужна", "очищать нечего" in session.last_text(), session.last_text()[:80])
 
     await test_health_server()

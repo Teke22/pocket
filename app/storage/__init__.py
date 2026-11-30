@@ -16,7 +16,11 @@ from app.storage.base import (
     DATABASE_URL,
     DB_PATH,
     DEFAULT_CATEGORIES,
+    DEFAULT_PROFILE,
     FALLBACK_CATEGORY,
+    PROFILE_ME,
+    PROFILE_WIFE,
+    PROFILES,
     describe,
 )
 
@@ -49,7 +53,11 @@ __all__ = [
     "DATABASE_URL",
     "DB_PATH",
     "DEFAULT_CATEGORIES",
+    "DEFAULT_PROFILE",
     "FALLBACK_CATEGORY",
+    "PROFILES",
+    "PROFILE_ME",
+    "PROFILE_WIFE",
     "describe",
     "add_category",
     "add_operation",
