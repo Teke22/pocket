@@ -86,6 +86,9 @@ async def get_pool() -> asyncpg.Pool:
             max_size=5,
             timeout=30,
             command_timeout=60,
+            # Пулеры (Neon PgBouncer, Supabase pooler) не поддерживают
+            # кэш подготовленных выражений — отключаем для совместимости.
+            statement_cache_size=0,
         )
     return _pool
 
