@@ -147,6 +147,33 @@ rem сквозной прогон всех хендлеров (FSM, статис
 .venv\Scripts\python smoke_flow.py
 ```
 
+## Где хранятся данные
+
+Бэкенд выбирается переменной `DATABASE_URL`:
+
+| `DATABASE_URL` | Хранилище | Когда |
+|---|---|---|
+| не задан | SQLite, файл `DB_PATH` (`wallet.db`) | локальная разработка, сервер с диском |
+| задан | Postgres (Neon, Supabase, …) | хостинг без постоянного диска (Render free) |
+
+Логика общая: две реализации в [`app/storage/`](app/storage/__init__.py:1)
+([`sqlite.py`](app/storage/sqlite.py:1) и [`postgres.py`](app/storage/postgres.py:1)),
+хендлеры ходят через фасад [`app/db.py`](app/db.py:1).
+
+Проверка хранилища настоящим round-trip (insert → select → delete):
+
+```bat
+rem активный бэкенд: SQLite, если DATABASE_URL не задан, иначе Postgres из .env
+.venv\Scripts\python tools\db_smoke.py
+
+rem синтаксис всех SQL-запросов Postgres-бэкенда без подключения к базе
+.venv\Scripts\python -m pip install sqlglot
+.venv\Scripts\python tools\check_sql.py
+```
+
+На задеплоенном сервисе то же самое доступно по HTTP:
+`/dbcheck` (чтение) и `/dbcheck?write=1` (запись-чтение-удаление).
+
 ## Деплой на Render.com
 
 **Бот уже работает:** [@my_pocket22_bot](https://t.me/my_pocket22_bot) ·
@@ -202,7 +229,13 @@ pocket/
 ├── app/
 │   ├── config.py           # чтение .env (токен, часовой пояс, прокси)
 │   ├── bot.py              # фабрика Bot (HTML + прокси)
-│   ├── db.py               # схемы и запросы SQLite (aiosqlite)
+│   ├── state.py            # состояние процесса для /diag
+│   ├── webserver.py        # /health, /diag, /dbcheck для хостинга
+│   ├── db.py               # фасад слоя хранения (SQLite или Postgres)
+│   ├── storage/
+│   │   ├── base.py         # выбор бэкенда, константы, describe()
+│   │   ├── sqlite.py       # реализация на aiosqlite
+│   │   └── postgres.py     # реализация на asyncpg (Neon/Supabase)
 │   ├── keyboards.py        # reply/inline клавиатуры
 │   ├── handlers/
 │   │   ├── start.py        # /start, /help

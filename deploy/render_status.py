@@ -74,7 +74,7 @@ def main() -> int:
     print(f"\nURL       : {url}")
     print("Health    :", fetch_json(url + "/health"))
     print("Diag      :", fetch_json(url + "/diag", attempts=2))
-    print("DB        :", fetch_json(url + "/dbcheck", attempts=2))
+    print("DB        :", fetch_json(url + "/dbcheck?write=1", attempts=2))
 
     print(f"\nLogs      : https://dashboard.render.com/web/{service_id}?tab=logs")
     return 0

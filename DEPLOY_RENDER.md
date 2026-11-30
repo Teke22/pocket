@@ -11,23 +11,27 @@
 | URL | https://pocket-wallet-bot.onrender.com |
 | Health | https://pocket-wallet-bot.onrender.com/health → `{"status":"ok"}` |
 | Диагностика | https://pocket-wallet-bot.onrender.com/diag → `bot_username`, `polling`, `last_error` |
+| База | **Postgres в Neon** (переменная `DATABASE_URL`): https://pocket-wallet-bot.onrender.com/dbcheck?write=1 → `{"ok":true,"backend":"postgres","operations":N,"write":true}` |
 | Логи | https://dashboard.render.com/web/srv-dc6o4idg1s2s73d7mhv0?tab=logs |
+
+Благодаря внешней базе история операций **не теряется** ни при сне, ни при
+передеплое — эфемерный диск Render больше не используется.
 
 Полезные команды (нужен `RENDER_API_KEY` из Dashboard → Account Settings → API Keys):
 
 ```bat
 set RENDER_API_KEY=rnd_xxxxxxxx
 .venv\Scripts\python deploy\render_deploy.py    :: обновить переменные и передеплоить
-.venv\Scripts\python deploy\render_status.py    :: конфиг, деплои, /health, /diag
+.venv\Scripts\python deploy\render_status.py    :: конфиг, деплои, /health, /diag, /dbcheck
 ```
 
-`render_deploy.py` берёт `BOT_TOKEN` из `.env` или из переменной окружения,
-поэтому смена токена — это правка `.env` + запуск скрипта (без дашборда).
+`render_deploy.py` берёт `BOT_TOKEN` и `DATABASE_URL` из `.env` (или окружения),
+поэтому смена токена/базы — это правка `.env` + запуск скрипта (без дашборда).
 
 Ниже — исходная пошаговая инструкция (актуальна при пересоздании сервиса).
 Проект подготовлен: [`render.yaml`](render.yaml:1) (Blueprint),
 [`run.py`](run.py:1) слушает `$PORT`, [`app/webserver.py`](app/webserver.py:1)
-отдаёт `/health` и `/diag`.
+отдаёт `/health`, `/diag` и `/dbcheck`.
 
 ---
 
@@ -35,12 +39,12 @@ set RENDER_API_KEY=rnd_xxxxxxxx
 
 | План | Что получаем | Ограничения |
 |---|---|---|
-| **Free** | web service, 750 ч/мес | «засыпает» после ~15 мин без запросов; **диск недоступен** → `wallet.db` теряется при каждом деплое/рестарте |
-| **Starter (~$7/мес)** | background worker + диск 1 ГБ | ничего критичного: бот работает 24/7, база живёт на диске |
+| **Free** | web service, 750 ч/мес | «засыпает» после ~15 мин без HTTP-запросов; диск эфемерный |
+| **Starter (~$7/мес)** | background worker + диск 1 ГБ | ничего критичного: бот работает 24/7 |
 
-Бесплатный вариант годится, чтобы «пощупать» бота: держите его живым внешним
-пингом и не рассчитывайте на сохранность истории. Для реального учёта денег
-берите Starter + worker (см. раздел 6).
+Засыпание лечится внешним пингом `/health`, а сохранность данных — базой вне
+Render (Neon/Supabase) **или** платным диском. У нас сделано и то, и то:
+Postgres в Neon + пинг, поэтому sleep безопасен.
 
 ---
 
