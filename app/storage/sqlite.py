@@ -75,6 +75,30 @@ async def close() -> None:
     return None
 
 
+async def selftest_write() -> bool:
+    """Проверка записи: вставка → чтение → удаление служебной операции."""
+    stamp = "1970-01-01T00:00:00+00:00"
+    async with connect() as db:
+        cursor = await db.execute(
+            """
+            INSERT INTO operations
+                (user_id, type, amount, category, note, created_at, local_date)
+            VALUES (?, 'expense', 1, 'selftest', 'selftest', ?, '1970-01-01')
+            """,
+            (-1, stamp),
+        )
+        op_id = int(cursor.lastrowid or 0)
+
+        cursor = await db.execute(
+            "SELECT note FROM operations WHERE id = ? AND user_id = -1",
+            (op_id,),
+        )
+        row = await cursor.fetchone()
+        await db.execute("DELETE FROM operations WHERE id = ?", (op_id,))
+
+    return bool(row) and row["note"] == "selftest"
+
+
 # --------------------------------------------------------------------------- #
 # Категории
 # --------------------------------------------------------------------------- #

@@ -113,6 +113,29 @@ async def healthcheck() -> dict[str, Any]:
     return {"backend": "postgres", "postgres_version": version, "operations": int(total or 0)}
 
 
+async def selftest_write() -> bool:
+    """Проверка записи: вставка → чтение → удаление служебной операции."""
+    pool = await get_pool()
+    op_id = await pool.fetchval(
+        """
+        INSERT INTO operations
+            (user_id, type, amount, category, note, created_at, local_date)
+        VALUES (-1, 'expense', 1, 'selftest', 'selftest', $1, '1970-01-01')
+        RETURNING id
+        """,
+        "1970-01-01T00:00:00+00:00",
+    )
+    try:
+        note = await pool.fetchval(
+            "SELECT note FROM operations WHERE id = $1 AND user_id = -1",
+            op_id,
+        )
+    finally:
+        await pool.execute("DELETE FROM operations WHERE id = $1", op_id)
+
+    return note == "selftest"
+
+
 # --------------------------------------------------------------------------- #
 # Категории
 # --------------------------------------------------------------------------- #

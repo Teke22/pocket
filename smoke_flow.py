@@ -29,6 +29,8 @@ for suffix in ("", "-wal", "-shm"):
 os.environ["DB_PATH"] = str(SMOKE_DB)
 os.environ["BOT_TOKEN"] = "42:smoke-token"
 os.environ["TIMEZONE"] = "Europe/Moscow"
+# Тест офлайн: гасим DATABASE_URL из .env, чтобы работать на локальном SQLite.
+os.environ["DATABASE_URL"] = ""
 
 from aiogram import Bot, Dispatcher  # noqa: E402
 from aiogram.client.default import DefaultBotProperties  # noqa: E402

@@ -16,7 +16,7 @@ import logging
 from aiohttp import web
 
 from app.state import snapshot
-from app.storage import healthcheck
+from app.storage import healthcheck, selftest_write
 
 logger = logging.getLogger(__name__)
 
@@ -30,8 +30,11 @@ async def _diag(request: web.Request) -> web.Response:
 
 
 async def _dbcheck(request: web.Request) -> web.Response:
+    """Состояние базы; ``?write=1`` дополнительно проверяет запись."""
     try:
         info = await healthcheck()
+        if request.query.get("write", "").lower() in {"1", "true", "yes"}:
+            info["write"] = await selftest_write()
     except Exception as error:  # noqa: BLE001 — показываем причину, а не падаем
         logger.exception("Проверка базы провалилась")
         return web.json_response(

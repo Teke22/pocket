@@ -38,6 +38,7 @@ healthcheck = _backend.healthcheck
 init_db = _backend.init_db
 list_categories = _backend.list_categories
 list_operations = _backend.list_operations
+selftest_write = _backend.selftest_write
 totals = _backend.totals
 totals_by_category = _backend.totals_by_category
 
@@ -61,6 +62,7 @@ __all__ = [
     "init_db",
     "list_categories",
     "list_operations",
+    "selftest_write",
     "totals",
     "totals_by_category",
 ]

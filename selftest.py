@@ -24,8 +24,9 @@ if TEST_DB.exists():
 os.environ["DB_PATH"] = str(TEST_DB)
 os.environ["BOT_TOKEN"] = "000000:test-token"
 os.environ["TIMEZONE"] = "Europe/Moscow"
-# Тесты идут на SQLite: убираем возможный DATABASE_URL из окружения/шелла.
-os.environ.pop("DATABASE_URL", None)
+# Тесты идут на SQLite: пустое значение перекрывает DATABASE_URL из .env
+# (load_dotenv не перезаписывает уже заданные переменные окружения).
+os.environ["DATABASE_URL"] = ""
 
 from app import db  # noqa: E402
 from app.handlers.add import _guess_category, parse_quick, save_operation  # noqa: E402
