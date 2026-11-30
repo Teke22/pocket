@@ -232,6 +232,8 @@ async def main() -> None:
     await flow.text("-350 обед")
     check("подтверждение расхода", "Расход записан" in session.last_text(), session.last_text()[:80])
     check("категория определилась", "🍔 Еда" in session.last_text())
+    check("в подтверждении деньги", "Денег сейчас" in session.last_text(), session.last_text()[:120])
+    check("подсказка про /money", "Остаток ещё не задан" in session.last_text(), session.last_text()[:120])
 
     await flow.text("+50000 зарплата")
     check("подтверждение дохода", "Доход записан" in session.last_text())
@@ -261,7 +263,8 @@ async def main() -> None:
     stats_text = session.last_text()
     check("заголовок статистики", "Итоги" in stats_text, stats_text[:80])
     check("доходы в статистике", "51 000,00" in stats_text, stats_text[:120])
-    check("баланс в статистике", "Баланс" in stats_text)
+    check("итог периода в статистике", "Итог периода" in stats_text)
+    check("деньги в статистике", "Денег сейчас" in stats_text)
 
     await flow.callback("stats:month")
     check("переключение периода", "за месяц" in session.last_text(), session.last_text()[:80])

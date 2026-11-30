@@ -295,7 +295,8 @@ async def test_reports() -> None:
     print("\n[reports]")
     text = await render_stats(1, "day")
     check("есть заголовок", "Итоги" in text, True)
-    check("есть баланс", "Баланс" in text, True)
+    check("есть итог периода", "Итог периода" in text, True)
+    check("есть строка денег", "Денег сейчас" in text, True)
     check("экранирование выключено для обычного текста", "<b>" in text, True)
 
     confirmation = await save_operation(1, "expense", 12345, "🍔 Еда", "тест <b>")

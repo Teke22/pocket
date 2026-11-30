@@ -67,7 +67,7 @@ async def render_stats(
         f"⬆️ Доходы: <b>{format_money(totals['income'])}</b>",
         f"⬇️ Расходы: <b>{format_money(totals['expense'])}</b>",
         "────────────────",
-        f"{balance_icon} Баланс: <b>{format_money(balance)}</b>",
+        f"{balance_icon} Итог периода: <b>{format_money(balance)}</b>",
         await money_line(user_id, profile),
         "",
     ]

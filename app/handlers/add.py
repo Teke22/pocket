@@ -163,7 +163,9 @@ async def save_operation(
         profile=profile,
     )
 
-    totals = await db.totals(user_id, start=day.isoformat(), end=day.isoformat(), profile=profile)
+    day_iso = day.isoformat()
+    totals = await db.totals(user_id, start=day_iso, end=day_iso, profile=profile)
+    balance = await db.get_balance_state(user_id, profile=profile)
     icon = "➕" if op_type == "income" else "➖"
     title = "Доход" if op_type == "income" else "Расход"
     prefix = profile_prefix(profile)
@@ -175,10 +177,12 @@ async def save_operation(
         lines.append(f"💬 {html.escape(note)}")
     lines.append("")
     lines.append(
-        f"{prefix}Сегодня: доходы "
-        f"{format_money(totals['income'])}, расходы {format_money(totals['expense'])}, "
-        f"баланс <b>{format_money(totals['balance'])}</b>"
+        f"{prefix}Сегодня: доходы {format_money(totals['income'])}, "
+        f"расходы {format_money(totals['expense'])}"
     )
+    lines.append(f"💰 Денег сейчас: <b>{format_money(balance['current'])}</b>")
+    if balance["updated_at"] is None:
+        lines.append("<i>Остаток ещё не задан — /money, чтобы указать, сколько денег у вас сейчас.</i>")
     return "\n".join(lines)
 
 
