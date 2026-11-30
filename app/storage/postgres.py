@@ -251,6 +251,31 @@ async def delete_operation(user_id: int, op_id: int) -> bool:
     return status.endswith(" 1")
 
 
+async def count_operations(user_id: int) -> int:
+    pool = await get_pool()
+    total = await pool.fetchval("SELECT COUNT(*) FROM operations WHERE user_id = $1", user_id)
+    return int(total or 0)
+
+
+async def clear_all(user_id: int) -> dict[str, int]:
+    """Удаляет все операции и категории пользователя, возвращает счётчики."""
+    pool = await get_pool()
+    operations = int(
+        await pool.fetchval("SELECT COUNT(*) FROM operations WHERE user_id = $1", user_id) or 0
+    )
+    categories = int(
+        await pool.fetchval("SELECT COUNT(*) FROM categories WHERE user_id = $1", user_id) or 0
+    )
+
+    async with pool.acquire() as conn:
+        async with conn.transaction():
+            await conn.execute("DELETE FROM operations WHERE user_id = $1", user_id)
+            await conn.execute("DELETE FROM categories WHERE user_id = $1", user_id)
+
+    await ensure_default_categories(user_id)
+    return {"operations": operations, "categories": categories}
+
+
 async def list_operations(user_id: int, limit: int = 10) -> list[dict[str, Any]]:
     pool = await get_pool()
     rows = await pool.fetch(

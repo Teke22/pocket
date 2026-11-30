@@ -20,6 +20,7 @@ BTN_EXPENSE = "➖ Расход"
 BTN_STATS = "📊 Статистика"
 BTN_HISTORY = "📜 История"
 BTN_CATEGORIES = "🗂 Категории"
+BTN_CLEAR = "🧹 Очистить всё"
 BTN_HELP = "ℹ️ Помощь"
 BTN_CANCEL = "❌ Отмена"
 
@@ -37,8 +38,18 @@ def main_menu() -> ReplyKeyboardMarkup:
     kb = ReplyKeyboardBuilder()
     kb.row(KeyboardButton(text=BTN_INCOME), KeyboardButton(text=BTN_EXPENSE))
     kb.row(KeyboardButton(text=BTN_STATS), KeyboardButton(text=BTN_HISTORY))
-    kb.row(KeyboardButton(text=BTN_CATEGORIES), KeyboardButton(text=BTN_HELP))
+    kb.row(KeyboardButton(text=BTN_CATEGORIES), KeyboardButton(text=BTN_CLEAR))
+    kb.row(KeyboardButton(text=BTN_HELP))
     return kb.as_markup(resize_keyboard=True, input_field_placeholder="Сумма и комментарий…")
+
+
+def clear_confirm_kb() -> InlineKeyboardMarkup:
+    """Подтверждение полной очистки данных."""
+    kb = InlineKeyboardBuilder()
+    kb.button(text="🧨 Да, удалить всё", callback_data="clear:confirm")
+    kb.button(text="◀️ Отмена", callback_data="clear:cancel")
+    kb.adjust(1)
+    return kb.as_markup()
 
 
 def cancel_kb() -> ReplyKeyboardMarkup:

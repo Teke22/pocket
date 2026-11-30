@@ -208,6 +208,38 @@ async def delete_operation(user_id: int, op_id: int) -> bool:
         return cursor.rowcount > 0
 
 
+async def count_operations(user_id: int) -> int:
+    async with connect() as db:
+        cursor = await db.execute(
+            "SELECT COUNT(*) FROM operations WHERE user_id = ?", (user_id,)
+        )
+        row = await cursor.fetchone()
+    return int(row[0] if row else 0)
+
+
+async def clear_all(user_id: int) -> dict[str, int]:
+    """Удаляет все операции и категории пользователя, возвращает счётчики.
+
+    Категории после этого заново создаются из стандартного набора.
+    """
+    async with connect() as db:
+        cursor = await db.execute(
+            "SELECT COUNT(*) FROM operations WHERE user_id = ?", (user_id,)
+        )
+        operations = int((await cursor.fetchone())[0] or 0)
+
+        cursor = await db.execute(
+            "SELECT COUNT(*) FROM categories WHERE user_id = ?", (user_id,)
+        )
+        categories = int((await cursor.fetchone())[0] or 0)
+
+        await db.execute("DELETE FROM operations WHERE user_id = ?", (user_id,))
+        await db.execute("DELETE FROM categories WHERE user_id = ?", (user_id,))
+
+    await ensure_default_categories(user_id)
+    return {"operations": operations, "categories": categories}
+
+
 async def list_operations(user_id: int, limit: int = 10) -> list[dict[str, Any]]:
     async with connect() as db:
         cursor = await db.execute(

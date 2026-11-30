@@ -39,7 +39,7 @@ from aiogram.enums import ParseMode  # noqa: E402
 from aiogram.fsm.storage.memory import MemoryStorage  # noqa: E402
 from aiogram.types import CallbackQuery, Chat, Message, Update, User  # noqa: E402
 
-from app.db import init_db, list_operations, totals  # noqa: E402
+from app.db import init_db, list_categories, list_operations, totals  # noqa: E402
 from app.handlers import build_router  # noqa: E402
 
 BOT_ID = 42
@@ -103,6 +103,17 @@ class FakeSession(BaseSession):
             if markup is not None:
                 return markup
         return None
+
+    def recent_texts(self, count: int = 3) -> str:
+        """Тексты последних вызовов (SendMessage/EditMessageText) одной строкой."""
+        texts: list[str] = []
+        for method in reversed(self.calls):
+            text = getattr(method, "text", None)
+            if isinstance(text, str) and text:
+                texts.append(text)
+            if len(texts) >= count:
+                break
+        return "\n".join(texts)
 
 
 def check(name: str, condition: bool, extra: str = "") -> None:
@@ -285,6 +296,24 @@ async def main() -> None:
     summary = await totals(CHAT_ID)
     check("итоговый доход", summary["income"] > 0, str(summary))
     check("итоговый расход", summary["expense"] == 35000, str(summary))
+
+    print("\n[очистка данных]")
+    await flow.text("🧹 Очистить всё")
+    check("запрос подтверждения", "Полная очистка данных" in session.last_text(), session.last_text()[:80])
+    check("есть кнопка отмены", find_callback_data(session.last_markup(), "clear:cancel") is not None)
+
+    await flow.callback("clear:cancel", with_message=True)
+    check("отмена очистки", "отменена" in session.last_text(), session.last_text()[:80])
+    check("данные на месте", len(await list_operations(CHAT_ID, limit=50)) > 0)
+
+    await flow.text("🧹 Очистить всё")
+    await flow.callback("clear:confirm", with_message=True)
+    check("подтверждение очистки", "Данные очищены" in session.recent_texts(), session.recent_texts()[:80])
+    check("операций не осталось", len(await list_operations(CHAT_ID, limit=50)) == 0)
+    check("категории восстановлены", len(await list_categories(CHAT_ID, "expense")) > 0, True)
+
+    await flow.text("🧹 Очистить всё")
+    check("повторная очистка не нужна", "очищать нечего" in session.last_text(), session.last_text()[:80])
 
     await test_health_server()
     await bot.session.close()

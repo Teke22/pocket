@@ -28,7 +28,9 @@ else:
 add_category = _backend.add_category
 add_operation = _backend.add_operation
 all_operations = _backend.all_operations
+clear_all = _backend.clear_all
 close = _backend.close
+count_operations = _backend.count_operations
 delete_category = _backend.delete_category
 delete_operation = _backend.delete_operation
 ensure_default_categories = _backend.ensure_default_categories
@@ -52,7 +54,9 @@ __all__ = [
     "add_category",
     "add_operation",
     "all_operations",
+    "clear_all",
     "close",
+    "count_operations",
     "delete_category",
     "delete_operation",
     "ensure_default_categories",
