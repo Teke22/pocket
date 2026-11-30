@@ -1,8 +1,13 @@
 # 🚀 Деплой бота на Render.com
 
+[![Deploy to Render](https://render.com/images/deploy-to-render-button.svg)](https://render.com/deploy?repo=https://github.com/Teke22/pocket)
+
 Пошаговая инструкция. Проект уже подготовлен: [`render.yaml`](render.yaml:1)
 (Blueprint), [`run.py`](run.py:1) умеет слушать `$PORT` для health-check,
 [`app/webserver.py`](app/webserver.py:1) отдаёт `/health`.
+
+Код уже лежит в `https://github.com/Teke22/pocket` (ветка `main`), поэтому
+шаги 1–2 из раздела ниже уже выполнены — можно сразу жать кнопку выше.
 
 ---
 

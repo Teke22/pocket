@@ -1,8 +1,13 @@
 # 💰 Карманный бухгалтер — телеграм-бот для учёта доходов и расходов
 
+[![Deploy to Render](https://render.com/images/deploy-to-render-button.svg)](https://render.com/deploy?repo=https://github.com/Teke22/pocket)
+
 Бот считает все ваши денежные операции: доходы, расходы, баланс и разбивку по
 категориям за день, неделю, месяц, год и за всё время. Данные хранятся локально
 в SQLite, наружу ничего не уходит.
+
+- Репозиторий: `https://github.com/Teke22/pocket`
+- Деплой на Render: кнопка выше или [`DEPLOY_RENDER.md`](DEPLOY_RENDER.md:1)
 
 ## Что умеет
 
