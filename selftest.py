@@ -245,6 +245,52 @@ async def test_migration() -> None:
                 path.unlink()
 
 
+async def test_balance() -> None:
+    """«Сколько денег сейчас»: остаток + доходы − расходы, без смешения."""
+    print("\n[balance]")
+    user = 3
+    day = today_local().isoformat()
+
+    state = await db.set_current_balance(user, 100000)
+    check("заданный остаток", state["current"], 100000)
+    check("opening подобран", state["opening"], 100000)
+
+    await db.add_operation(
+        user_id=user,
+        op_type="income",
+        amount=50000,
+        category="💼 Зарплата",
+        note=None,
+        created_at=utc_now_iso(),
+        local_date=day,
+    )
+    state = await db.get_balance_state(user)
+    check("доход увеличил остаток", state["current"], 150000)
+
+    await db.add_operation(
+        user_id=user,
+        op_type="expense",
+        amount=20000,
+        category="🍔 Еда",
+        note=None,
+        created_at=utc_now_iso(),
+        local_date=day,
+    )
+    state = await db.get_balance_state(user)
+    check("расход уменьшил остаток", state["current"], 130000)
+
+    state = await db.set_current_balance(user, 1000000)
+    check("новый остаток принят", state["current"], 1000000)
+    check("opening пересчитан", state["opening"], 970000)
+
+    wife = await db.get_balance_state(user, profile="wife")
+    check("у жены свой остаток", wife["current"], 0)
+
+    await db.clear_all(user)
+    state = await db.get_balance_state(user)
+    check("после очистки остаток 0", state["current"], 0)
+
+
 async def test_reports() -> None:
     print("\n[reports]")
     text = await render_stats(1, "day")
@@ -270,6 +316,7 @@ async def main() -> None:
     test_parse_quick()
     await test_database()
     await test_migration()
+    await test_balance()
     await test_reports()
 
     print("\n" + "=" * 60)

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from contextlib import asynccontextmanager
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, AsyncIterator
 
@@ -32,6 +33,14 @@ CREATE TABLE IF NOT EXISTS operations (
     note       TEXT,
     created_at TEXT    NOT NULL,
     local_date TEXT    NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS balances (
+    user_id    INTEGER NOT NULL,
+    profile    TEXT    NOT NULL DEFAULT 'me',
+    opening    INTEGER NOT NULL DEFAULT 0,
+    updated_at TEXT    NOT NULL,
+    PRIMARY KEY (user_id, profile)
 );
 """
 
@@ -112,7 +121,21 @@ async def selftest_write() -> bool:
         row = await cursor.fetchone()
         await db.execute("DELETE FROM operations WHERE id = ?", (op_id,))
 
-    return bool(row) and row["note"] == "selftest"
+        # Проверяем и таблицу остатков.
+        await db.execute(
+            """
+            INSERT INTO balances (user_id, profile, opening, updated_at)
+            VALUES (-1, 'me', 123, '1970-01-01T00:00:00+00:00')
+            ON CONFLICT (user_id, profile) DO UPDATE SET opening = excluded.opening
+            """
+        )
+        cursor = await db.execute(
+            "SELECT opening FROM balances WHERE user_id = -1 AND profile = 'me'"
+        )
+        balance = await cursor.fetchone()
+        await db.execute("DELETE FROM balances WHERE user_id = -1")
+
+    return bool(row) and row["note"] == "selftest" and int(balance[0] if balance else 0) == 123
 
 
 # --------------------------------------------------------------------------- #
@@ -258,9 +281,14 @@ async def clear_all(user_id: int, profile: str | None = None) -> dict[str, int]:
         if profile is None:
             await db.execute("DELETE FROM operations WHERE user_id = ?", (user_id,))
             await db.execute("DELETE FROM categories WHERE user_id = ?", (user_id,))
+            await db.execute("DELETE FROM balances WHERE user_id = ?", (user_id,))
         else:
             await db.execute(
                 "DELETE FROM operations WHERE user_id = ? AND profile = ?",
+                (user_id, profile),
+            )
+            await db.execute(
+                "DELETE FROM balances WHERE user_id = ? AND profile = ?",
                 (user_id, profile),
             )
 
@@ -269,6 +297,55 @@ async def clear_all(user_id: int, profile: str | None = None) -> dict[str, int]:
         return {"operations": operations, "categories": categories}
 
     return {"operations": operations, "categories": 0}
+
+
+async def get_balance_state(
+    user_id: int,
+    profile: str = DEFAULT_PROFILE,
+) -> dict[str, Any]:
+    """Текущие деньги: начальный остаток + все доходы − все расходы."""
+    totals_now = await totals(user_id, profile=profile)
+
+    async with connect() as db:
+        cursor = await db.execute(
+            "SELECT opening, updated_at FROM balances WHERE user_id = ? AND profile = ?",
+            (user_id, profile),
+        )
+        row = await cursor.fetchone()
+
+    opening = int(row["opening"]) if row else 0
+    return {
+        "opening": opening,
+        "income": totals_now["income"],
+        "expense": totals_now["expense"],
+        "current": opening + totals_now["income"] - totals_now["expense"],
+        "updated_at": row["updated_at"] if row else None,
+    }
+
+
+async def set_current_balance(
+    user_id: int,
+    amount: int,
+    profile: str = DEFAULT_PROFILE,
+) -> dict[str, Any]:
+    """Сохраняет «сколько денег сейчас» и возвращает новое состояние."""
+    totals_now = await totals(user_id, profile=profile)
+    opening = amount - (totals_now["income"] - totals_now["expense"])
+    stamp = datetime.now(timezone.utc).isoformat(timespec="seconds")
+
+    async with connect() as db:
+        await db.execute(
+            """
+            INSERT INTO balances (user_id, profile, opening, updated_at)
+            VALUES (?, ?, ?, ?)
+            ON CONFLICT (user_id, profile) DO UPDATE SET
+                opening = excluded.opening,
+                updated_at = excluded.updated_at
+            """,
+            (user_id, profile, opening, stamp),
+        )
+
+    return await get_balance_state(user_id, profile)
 
 
 async def list_operations(

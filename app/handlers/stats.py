@@ -9,6 +9,7 @@ from aiogram.filters import Command
 from aiogram.types import CallbackQuery, Message
 
 from app import db
+from app.handlers.money import money_line
 from app.keyboards import BTN_STATS, periods_kb
 from app.storage import DEFAULT_PROFILE, PROFILE_WIFE
 from app.utils.money import format_money
@@ -67,6 +68,7 @@ async def render_stats(
         f"⬇️ Расходы: <b>{format_money(totals['expense'])}</b>",
         "────────────────",
         f"{balance_icon} Баланс: <b>{format_money(balance)}</b>",
+        await money_line(user_id, profile),
         "",
     ]
 

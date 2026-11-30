@@ -5,6 +5,7 @@
 from __future__ import annotations
 
 import urllib.parse
+from datetime import datetime, timezone
 from typing import Any
 
 import asyncpg
@@ -30,6 +31,14 @@ CREATE TABLE IF NOT EXISTS operations (
     note       TEXT,
     created_at TEXT   NOT NULL,
     local_date TEXT   NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS balances (
+    user_id    BIGINT NOT NULL,
+    profile    TEXT   NOT NULL DEFAULT 'me',
+    opening    BIGINT NOT NULL DEFAULT 0,
+    updated_at TEXT   NOT NULL,
+    PRIMARY KEY (user_id, profile)
 );
 
 -- Миграция старых баз: колонка раздела (me / wife).
@@ -139,7 +148,25 @@ async def selftest_write() -> bool:
     finally:
         await pool.execute("DELETE FROM operations WHERE id = $1", op_id)
 
-    return note == "selftest"
+    # Проверяем и таблицу остатков (balances).
+    await pool.execute(
+        """
+        INSERT INTO balances (user_id, profile, opening, updated_at)
+        VALUES (-1, 'me', 123, $1)
+        ON CONFLICT (user_id, profile) DO UPDATE SET
+            opening = excluded.opening,
+            updated_at = excluded.updated_at
+        """,
+        "1970-01-01T00:00:00+00:00",
+    )
+    try:
+        opening = await pool.fetchval(
+            "SELECT opening FROM balances WHERE user_id = -1 AND profile = 'me'"
+        )
+    finally:
+        await pool.execute("DELETE FROM balances WHERE user_id = -1")
+
+    return note == "selftest" and int(opening or 0) == 123
 
 
 # --------------------------------------------------------------------------- #
@@ -290,6 +317,7 @@ async def clear_all(user_id: int, profile: str | None = None) -> dict[str, int]:
             async with conn.transaction():
                 await conn.execute("DELETE FROM operations WHERE user_id = $1", user_id)
                 await conn.execute("DELETE FROM categories WHERE user_id = $1", user_id)
+                await conn.execute("DELETE FROM balances WHERE user_id = $1", user_id)
         await ensure_default_categories(user_id)
         return {"operations": operations, "categories": categories}
 
@@ -298,7 +326,62 @@ async def clear_all(user_id: int, profile: str | None = None) -> dict[str, int]:
         user_id,
         profile,
     )
+    await pool.execute(
+        "DELETE FROM balances WHERE user_id = $1 AND profile = $2",
+        user_id,
+        profile,
+    )
     return {"operations": operations, "categories": 0}
+
+
+async def get_balance_state(
+    user_id: int,
+    profile: str = DEFAULT_PROFILE,
+) -> dict[str, Any]:
+    """Текущие деньги: начальный остаток + все доходы − все расходы."""
+    pool = await get_pool()
+    totals_now = await totals(user_id, profile=profile)
+    row = await pool.fetchrow(
+        "SELECT opening, updated_at FROM balances WHERE user_id = $1 AND profile = $2",
+        user_id,
+        profile,
+    )
+
+    opening = int(row["opening"]) if row else 0
+    return {
+        "opening": opening,
+        "income": totals_now["income"],
+        "expense": totals_now["expense"],
+        "current": opening + totals_now["income"] - totals_now["expense"],
+        "updated_at": row["updated_at"] if row else None,
+    }
+
+
+async def set_current_balance(
+    user_id: int,
+    amount: int,
+    profile: str = DEFAULT_PROFILE,
+) -> dict[str, Any]:
+    """Сохраняет «сколько денег сейчас» и возвращает новое состояние."""
+    pool = await get_pool()
+    totals_now = await totals(user_id, profile=profile)
+    opening = amount - (totals_now["income"] - totals_now["expense"])
+
+    await pool.execute(
+        """
+        INSERT INTO balances (user_id, profile, opening, updated_at)
+        VALUES ($1, $2, $3, $4)
+        ON CONFLICT (user_id, profile) DO UPDATE SET
+            opening = excluded.opening,
+            updated_at = excluded.updated_at
+        """,
+        user_id,
+        profile,
+        opening,
+        datetime.now(timezone.utc).isoformat(timespec="seconds"),
+    )
+
+    return await get_balance_state(user_id, profile)
 
 
 async def list_operations(

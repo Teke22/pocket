@@ -38,6 +38,7 @@ count_operations = _backend.count_operations
 delete_category = _backend.delete_category
 delete_operation = _backend.delete_operation
 ensure_default_categories = _backend.ensure_default_categories
+get_balance_state = _backend.get_balance_state
 get_category = _backend.get_category
 get_operation = _backend.get_operation
 healthcheck = _backend.healthcheck
@@ -45,6 +46,7 @@ init_db = _backend.init_db
 list_categories = _backend.list_categories
 list_operations = _backend.list_operations
 selftest_write = _backend.selftest_write
+set_current_balance = _backend.set_current_balance
 totals = _backend.totals
 totals_by_category = _backend.totals_by_category
 
@@ -68,6 +70,7 @@ __all__ = [
     "delete_category",
     "delete_operation",
     "ensure_default_categories",
+    "get_balance_state",
     "get_category",
     "get_operation",
     "healthcheck",
@@ -75,6 +78,7 @@ __all__ = [
     "list_categories",
     "list_operations",
     "selftest_write",
+    "set_current_balance",
     "totals",
     "totals_by_category",
 ]

@@ -8,6 +8,7 @@ from aiogram.fsm.context import FSMContext
 from aiogram.types import CallbackQuery, Message
 
 from app import db
+from app.handlers.money import money_line
 from app.keyboards import BTN_WIFE, main_menu, wife_section_kb
 from app.storage import PROFILE_WIFE
 from app.utils.money import format_money
@@ -25,7 +26,8 @@ async def render_wife_panel(user_id: int) -> str:
         f"Операций: <b>{count}</b>\n"
         f"⬆️ Доходы: {format_money(totals['income'])}\n"
         f"⬇️ Расходы: {format_money(totals['expense'])}\n"
-        f"⚖️ Баланс: <b>{format_money(totals['balance'])}</b>"
+        f"⚖️ Баланс: <b>{format_money(totals['balance'])}</b>\n"
+        f"{await money_line(user_id, PROFILE_WIFE)}"
     )
 
 

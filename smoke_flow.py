@@ -39,10 +39,10 @@ from aiogram.enums import ParseMode  # noqa: E402
 from aiogram.fsm.storage.memory import MemoryStorage  # noqa: E402
 from aiogram.types import CallbackQuery, Chat, Message, Update, User  # noqa: E402
 
-from app.db import init_db, list_categories, list_operations, totals  # noqa: E402
+from app.db import get_balance_state, init_db, list_categories, list_operations, totals  # noqa: E402
 from app.handlers import build_router  # noqa: E402
 from app.handlers.add import save_operation  # noqa: E402
-from app.keyboards import BTN_WIFE  # noqa: E402
+from app.keyboards import BTN_MONEY, BTN_WIFE  # noqa: E402
 from app.storage import PROFILE_WIFE  # noqa: E402
 
 BOT_ID = 42
@@ -340,6 +340,26 @@ async def main() -> None:
     check("жена: операция удалена", (await totals(CHAT_ID, profile=PROFILE_WIFE))["expense"] == 0)
     check("мои данные целы", (await totals(CHAT_ID))["expense"] == 35000)
 
+    print("\n[деньги сейчас]")
+    await flow.text(BTN_MONEY)
+    check("панель денег", "Деньги сейчас" in session.last_text(), session.last_text()[:80])
+    check("кнопка установки", find_callback_data(session.last_markup(), "money:set") is not None)
+
+    await flow.callback("money:set", with_message=True)
+    check("просит остаток", "сколько денег" in session.last_text(), session.last_text()[:80])
+
+    await flow.text("45000")
+    money_text = session.recent_texts(2)
+    check("остаток 45 000", "45 000,00" in money_text, money_text[:120])
+    check("в базе 45 000", (await get_balance_state(CHAT_ID))["current"] == 4500000)
+
+    await flow.text("/money 50000")
+    check("команда с суммой", "50 000,00" in session.recent_texts(2), session.recent_texts(2)[:120])
+    check("в базе 50 000", (await get_balance_state(CHAT_ID))["current"] == 5000000)
+
+    await flow.callback("wife:money", with_message=True)
+    check("деньги жены", "Деньги жены" in session.last_text(), session.last_text()[:80])
+
     # Готовим по операции в каждом разделе для проверки полной очистки.
     await save_operation(CHAT_ID, "expense", 10000, "🍔 Еда", "жена-тест", profile=PROFILE_WIFE)
 
@@ -361,6 +381,7 @@ async def main() -> None:
         len(await list_operations(CHAT_ID, limit=50, profile=PROFILE_WIFE)) == 0,
     )
     check("категории восстановлены", len(await list_categories(CHAT_ID, "expense")) > 0)
+    check("остаток сброшен", (await get_balance_state(CHAT_ID))["current"] == 0)
 
     await flow.text("/clear")
     check("повторная очистка не нужна", "очищать нечего" in session.last_text(), session.last_text()[:80])

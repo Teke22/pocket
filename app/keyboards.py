@@ -19,6 +19,7 @@ BTN_INCOME = "➕ Доход"
 BTN_EXPENSE = "➖ Расход"
 BTN_STATS = "📊 Статистика"
 BTN_HISTORY = "📜 История"
+BTN_MONEY = "💰 Деньги"
 BTN_CATEGORIES = "🗂 Категории"
 BTN_WIFE = "👩 Жена"
 BTN_HELP = "ℹ️ Помощь"
@@ -38,9 +39,20 @@ def main_menu() -> ReplyKeyboardMarkup:
     kb = ReplyKeyboardBuilder()
     kb.row(KeyboardButton(text=BTN_INCOME), KeyboardButton(text=BTN_EXPENSE))
     kb.row(KeyboardButton(text=BTN_STATS), KeyboardButton(text=BTN_HISTORY))
-    kb.row(KeyboardButton(text=BTN_CATEGORIES), KeyboardButton(text=BTN_WIFE))
-    kb.row(KeyboardButton(text=BTN_HELP))
+    kb.row(KeyboardButton(text=BTN_MONEY), KeyboardButton(text=BTN_CATEGORIES))
+    kb.row(KeyboardButton(text=BTN_WIFE), KeyboardButton(text=BTN_HELP))
     return kb.as_markup(resize_keyboard=True, input_field_placeholder="Сумма и комментарий…")
+
+
+def money_kb(wife: bool = False) -> InlineKeyboardMarkup:
+    """Кнопка «указать, сколько денег сейчас»."""
+    kb = InlineKeyboardBuilder()
+    kb.button(
+        text="✏️ Указать сумму",
+        callback_data="money:set:wife" if wife else "money:set",
+    )
+    kb.adjust(1)
+    return kb.as_markup()
 
 
 def clear_confirm_kb() -> InlineKeyboardMarkup:
@@ -57,10 +69,11 @@ def wife_section_kb() -> InlineKeyboardMarkup:
     kb = InlineKeyboardBuilder()
     kb.button(text="➕ Доход жены", callback_data="wife:add:income")
     kb.button(text="➖ Расход жены", callback_data="wife:add:expense")
+    kb.button(text="💰 Деньги жены", callback_data="wife:money")
     kb.button(text="📊 Статистика", callback_data="wife:stats")
     kb.button(text="📜 История", callback_data="wife:history")
     kb.button(text="◀️ Закрыть", callback_data="wife:close")
-    kb.adjust(2, 2, 1)
+    kb.adjust(2, 2, 1, 1)
     return kb.as_markup()
 
 

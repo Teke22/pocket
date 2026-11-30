@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from aiogram import Router
 
-from app.handlers import add, categories, data, history, start, stats, wife
+from app.handlers import add, categories, data, history, money, start, stats, wife
 
 
 def build_router() -> Router:
@@ -20,6 +20,7 @@ def build_router() -> Router:
         history.router,
         categories.router,
         wife.router,
+        money.router,
         data.router,
         add.router,
     )
