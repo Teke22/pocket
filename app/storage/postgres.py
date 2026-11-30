@@ -107,7 +107,8 @@ async def init_db() -> None:
 
 async def healthcheck() -> dict[str, Any]:
     pool = await get_pool()
-    version = str(await pool.fetchval("SHOW server_version"))
+    # current_setting() вместо SHOW — SHOW плохо дружит с пулерами соединений.
+    version = str(await pool.fetchval("SELECT current_setting('server_version')"))
     total = await pool.fetchval("SELECT COUNT(*) FROM operations")
     return {"backend": "postgres", "postgres_version": version, "operations": int(total or 0)}
 
