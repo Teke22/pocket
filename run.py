@@ -21,12 +21,13 @@ from aiogram.exceptions import TelegramNetworkError, TelegramUnauthorizedError
 from aiogram.fsm.storage.memory import MemoryStorage
 from aiogram.types import ErrorEvent, Message
 
+from app.access import AccessMiddleware
 from app.bot import create_bot
 from app.config import get_settings
 from app.db import close as close_db
 from app.db import init_db
 from app.handlers import build_router
-from app.state import set_error, set_polling, set_username
+from app.state import set_access, set_error, set_polling, set_username
 from app.storage import describe
 from app.webserver import start_health_server
 
@@ -124,6 +125,24 @@ async def main() -> None:
     dispatcher = Dispatcher(storage=MemoryStorage())
     dispatcher.include_router(build_router())
     dispatcher.errors.register(on_error)
+
+    # Ограничение доступа: если ALLOWED_USER_IDS/ALLOWED_USERNAMES не заданы,
+    # бот открыт для всех.
+    access = AccessMiddleware(settings.allowed_ids, settings.allowed_usernames)
+    dispatcher.message.outer_middleware(access)
+    dispatcher.callback_query.outer_middleware(access)
+    set_access(settings.restricted, settings.allowed_ids, settings.allowed_usernames)
+
+    if settings.restricted:
+        logger.info(
+            "Доступ ограничен: ids=%s usernames=%s",
+            sorted(settings.allowed_ids),
+            sorted(settings.allowed_usernames),
+        )
+    else:
+        logger.warning(
+            "Доступ ОТКРЫТ для всех: ALLOWED_USER_IDS/ALLOWED_USERNAMES не заданы"
+        )
 
     if settings.proxy:
         logger.info("Использую прокси: %s", settings.proxy)

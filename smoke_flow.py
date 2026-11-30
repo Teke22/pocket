@@ -49,7 +49,7 @@ BOT_ID = 42
 CHAT_ID = 100500
 BOT_TOKEN = "42:smoke-token"
 
-USER = User(id=CHAT_ID, is_bot=False, first_name="Тест")
+USER = User(id=CHAT_ID, is_bot=False, first_name="Тест", username="smoke_user")
 CHAT = Chat(id=CHAT_ID, type="private")
 
 FAILED: list[str] = []
@@ -223,6 +223,10 @@ async def main() -> None:
     print("\n[/start]")
     await flow.text("/start")
     check("приветствие", "Привет" in session.last_text(), session.last_text()[:80])
+
+    await flow.text("/id")
+    check("id: показан ID", str(CHAT_ID) in session.last_text(), session.last_text()[:80])
+    check("id: показан username", "smoke_user" in session.last_text(), session.last_text()[:80])
 
     print("\n[быстрый ввод]")
     await flow.text("-350 обед")

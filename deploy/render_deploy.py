@@ -100,6 +100,8 @@ def build_env_vars(
     bot_token: str,
     db_path: str,
     database_url: str | None = None,
+    allowed_ids: str | None = None,
+    allowed_usernames: str | None = None,
 ) -> list[dict[str, str]]:
     env_vars = [
         {"key": "BOT_TOKEN", "value": bot_token},
@@ -108,6 +110,9 @@ def build_env_vars(
         {"key": "TIMEZONE", "value": "Europe/Moscow"},
         {"key": "CURRENCY_SYMBOL", "value": "₽"},
         {"key": "DB_PATH", "value": db_path},
+        # Пустые значения означают «доступ открыт всем».
+        {"key": "ALLOWED_USER_IDS", "value": allowed_ids or ""},
+        {"key": "ALLOWED_USERNAMES", "value": allowed_usernames or ""},
     ]
     if database_url:
         env_vars.append({"key": "DATABASE_URL", "value": database_url})
@@ -204,6 +209,16 @@ def main() -> int:
     else:
         print("      хранилище: sqlite (файл в контейнере — на free не сохраняется)")
 
+    # Кому разрешён доступ: пусто — бот открыт для всех.
+    allowed_ids = (os.getenv("ALLOWED_USER_IDS") or env_file.get("ALLOWED_USER_IDS") or "").strip()
+    allowed_usernames = (
+        os.getenv("ALLOWED_USERNAMES") or env_file.get("ALLOWED_USERNAMES") or ""
+    ).strip()
+    if allowed_ids or allowed_usernames:
+        print(f"      доступ: ids='{allowed_ids}' usernames='{allowed_usernames}'")
+    else:
+        print("      доступ: ОТКРЫТ для всех (ALLOWED_USER_IDS/ALLOWED_USERNAMES пусты)")
+
     plan = args.plan or ("starter" if args.worker else "free")
     db_path = "/var/data/wallet.db" if args.worker else "wallet.db"
 
@@ -223,7 +238,7 @@ def main() -> int:
         api.call(
             "PUT",
             f"/services/{service_id}/env-vars",
-            build_env_vars(bot_token, db_path, database_url),
+            build_env_vars(bot_token, db_path, database_url, allowed_ids, allowed_usernames),
         )
         deploy = api.call("POST", f"/services/{service_id}/deploys", {"clearCache": "do_not_clear"}) or {}
         deploy_id = deploy.get("id")
@@ -238,7 +253,9 @@ def main() -> int:
             region=args.region,
             worker=args.worker,
             plan=plan,
-            env_vars=build_env_vars(bot_token, db_path, database_url),
+            env_vars=build_env_vars(
+                bot_token, db_path, database_url, allowed_ids, allowed_usernames
+            ),
         )
         service_id = created["service"]["id"]
         deploy_id = created.get("deployId")

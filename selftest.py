@@ -33,9 +33,12 @@ from app.handlers.add import _guess_category, parse_quick, save_operation  # noq
 from app.handlers.history import build_history_text  # noqa: E402
 from app.handlers.stats import render_stats  # noqa: E402
 from app.handlers import build_router  # noqa: E402
+from app.access import is_allowed  # noqa: E402
+from app.config import parse_ids, parse_usernames  # noqa: E402
 from app.storage import BACKEND, describe  # noqa: E402
 import app.storage.sqlite as sqlite_backend  # noqa: E402
 import aiosqlite  # noqa: E402
+from aiogram.types import User  # noqa: E402
 from app.utils.money import format_money, parse_amount  # noqa: E402
 from app.utils.timeutil import today_local, utc_now_iso  # noqa: E402
 
@@ -48,6 +51,26 @@ def check(name: str, actual, expected) -> None:
     else:
         FAILED.append(name)
         print(f"  FAIL {name}: получили {actual!r}, ожидали {expected!r}")
+
+
+def test_access() -> None:
+    print("\n[access]")
+    check("parse_ids", parse_ids("123, 456"), frozenset({123, 456}))
+    check("parse_ids пусто", parse_ids(None), frozenset())
+    check(
+        "parse_usernames",
+        parse_usernames("@Dimitrov_d8, wife"),
+        frozenset({"dimitrov_d8", "wife"}),
+    )
+
+    owner = User(id=555, is_bot=False, first_name="Test", username="Dimitrov_d8")
+    stranger = User(id=777, is_bot=False, first_name="Other", username="other")
+
+    check("пустой список = открыт", is_allowed(owner, frozenset(), frozenset()), True)
+    check("по username", is_allowed(owner, frozenset(), frozenset({"dimitrov_d8"})), True)
+    check("по id", is_allowed(owner, frozenset({555}), frozenset()), True)
+    check("чужой отклонён", is_allowed(stranger, frozenset({555}), frozenset({"dimitrov_d8"})), False)
+    check("без username", is_allowed(User(id=9, is_bot=False, first_name="X"), frozenset(), frozenset({"dimitrov_d8"})), False)
 
 
 def test_parse_amount() -> None:
@@ -241,6 +264,7 @@ async def test_reports() -> None:
 
 
 async def main() -> None:
+    test_access()
     test_parse_amount()
     test_format_money()
     test_parse_quick()

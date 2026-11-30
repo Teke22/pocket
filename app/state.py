@@ -14,6 +14,9 @@ STATE: dict[str, object] = {
     "polling": False,
     "last_error": None,
     "last_error_at": None,
+    "access_restricted": None,
+    "allowed_ids": [],
+    "allowed_usernames": [],
 }
 
 
@@ -30,6 +33,17 @@ def set_error(message: str | None) -> None:
     STATE["last_error_at"] = time.time() if message else None
 
 
+def set_access(
+    restricted: bool,
+    allowed_ids: frozenset[int] | None = None,
+    allowed_usernames: frozenset[str] | None = None,
+) -> None:
+    """Запоминает режим доступа для /diag."""
+    STATE["access_restricted"] = restricted
+    STATE["allowed_ids"] = sorted(allowed_ids or ())
+    STATE["allowed_usernames"] = sorted(allowed_usernames or ())
+
+
 def snapshot() -> dict[str, object]:
     """Копия состояния, безопасная для JSON."""
     data: dict[str, object] = {
@@ -38,6 +52,11 @@ def snapshot() -> dict[str, object]:
         "bot_username": STATE["bot_username"],
         "polling": STATE["polling"],
         "last_error": STATE["last_error"],
+        "access": {
+            "restricted": STATE["access_restricted"],
+            "usernames": STATE["allowed_usernames"],
+            "ids_count": len(STATE["allowed_ids"]),
+        },
     }
     if STATE["last_error_at"]:
         data["seconds_since_error"] = int(time.time() - float(STATE["last_error_at"]))

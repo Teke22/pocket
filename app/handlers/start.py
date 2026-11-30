@@ -39,6 +39,7 @@ HELP_TEXT = """<b>Что я умею</b>
 /history — история операций
 /wife — раздел «Жена» (её доходы и расходы отдельно)
 /export — выгрузка всех операций в CSV (с колонкой «раздел»)
+/id — показать ваш Telegram ID (для ограничения доступа к боту)
 /cancel — отменить текущий ввод
 
 <b>Служебное (только вручную)</b>
@@ -67,3 +68,18 @@ async def cmd_start(message: Message) -> None:
 @router.message(F.text == BTN_HELP)
 async def cmd_help(message: Message) -> None:
     await message.answer(HELP_TEXT, reply_markup=main_menu())
+
+
+@router.message(Command("id", "myid"))
+async def cmd_id(message: Message) -> None:
+    user = message.from_user
+    username = f"@{user.username}" if user.username else "не задан"
+
+    await message.answer(
+        "🪪 <b>Ваши данные в Telegram</b>\n\n"
+        f"ID: <code>{user.id}</code>\n"
+        f"Username: {html.escape(username)}\n\n"
+        "ID нужен, чтобы ограничить доступ к боту (переменная ALLOWED_USER_IDS "
+        "на хостинге). Если список не задан — бот открыт для всех.",
+        reply_markup=main_menu(),
+    )
