@@ -19,7 +19,14 @@ STATE: dict[str, object] = {
     "allowed_ids": [],
     "allowed_usernames": [],
     "last_update_at": None,
+    "ready": False,
+    "health_requests": 0,
 }
+
+
+def count_health() -> None:
+    """Счётчик запросов /health (видно keep-alive в /diag)."""
+    STATE["health_requests"] = int(STATE["health_requests"]) + 1
 
 _MODE_POLLING = "polling"
 _MODE_WEBHOOK = "webhook"
@@ -36,6 +43,11 @@ def set_polling(active: bool) -> None:
 
 def set_username(username: str | None) -> None:
     STATE["bot_username"] = username
+
+
+def set_ready(ready: bool) -> None:
+    """Готов ли бот принимать апдейты (база инициализирована, webhook стоит)."""
+    STATE["ready"] = ready
 
 
 def mark_update() -> None:
@@ -73,6 +85,8 @@ def snapshot() -> dict[str, object]:
         "uptime_seconds": int(time.time() - float(STATE["started_at"])),
         "bot_username": STATE["bot_username"],
         "mode": STATE["mode"],
+        "ready": STATE["ready"],
+        "health_requests": STATE["health_requests"],
         "polling": STATE["polling"],
         "last_error": STATE["last_error"],
         "access": {

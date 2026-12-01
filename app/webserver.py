@@ -22,13 +22,14 @@ from aiohttp import web
 from aiogram import Bot, Dispatcher
 from aiogram.types import Update
 
-from app.state import mark_update, snapshot
+from app.state import count_health, mark_update, snapshot
 from app.storage import healthcheck, selftest_write
 
 logger = logging.getLogger(__name__)
 
 
 async def _health(request: web.Request) -> web.Response:
+    count_health()
     return web.json_response({"status": "ok", "service": "pocket-wallet-bot"})
 
 
@@ -55,12 +56,18 @@ def make_webhook_handler(
     bot: Bot,
     dispatcher: Dispatcher,
     secret: str,
+    ready: asyncio.Event | None = None,
 ):
     """Обработчик POST /tg/<secret>: отдаём 200 сразу, апдейт — в фоне."""
 
     async def handler(request: web.Request) -> web.Response:
         if request.match_info.get("secret") != secret:
             return web.json_response({"ok": False}, status=403)
+
+        # Порт открывается раньше, чем база и webhook готовы. Пока не готовы —
+        # просим Telegram повторить доставку позже (он умеет это делать).
+        if ready is not None and not ready.is_set():
+            return web.json_response({"ok": False, "reason": "warming up"}, status=503)
 
         try:
             payload = await request.json()
@@ -88,6 +95,7 @@ async def start_http_server(
     bot: Bot | None = None,
     dispatcher: Dispatcher | None = None,
     secret: str | None = None,
+    ready: asyncio.Event | None = None,
 ) -> web.AppRunner:
     """Поднимает HTTP-сервер на 0.0.0.0:port и возвращает runner."""
     app = web.Application()
@@ -97,7 +105,10 @@ async def start_http_server(
     app.router.add_get("/dbcheck", _dbcheck)
 
     if bot is not None and dispatcher is not None and secret:
-        app.router.add_post("/tg/{secret}", make_webhook_handler(bot, dispatcher, secret))
+        app.router.add_post(
+            "/tg/{secret}",
+            make_webhook_handler(bot, dispatcher, secret, ready),
+        )
         logger.info("Webhook-маршрут: POST /tg/<secret>")
 
     runner = web.AppRunner(app, access_log=None)

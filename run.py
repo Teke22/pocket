@@ -29,7 +29,14 @@ from app.config import get_settings
 from app.db import close as close_db
 from app.db import init_db
 from app.handlers import build_router
-from app.state import set_access, set_error, set_mode, set_polling, set_username
+from app.state import (
+    set_access,
+    set_error,
+    set_mode,
+    set_polling,
+    set_ready,
+    set_username,
+)
 from app.storage import describe
 from app.webserver import start_http_server
 
@@ -77,6 +84,7 @@ async def run_bot(bot: Bot, dispatcher: Dispatcher, retry: bool = True) -> None:
             # спал, обработаются после пробуждения, а не потеряются.
             await bot.delete_webhook(drop_pending_updates=False)
             set_polling(True)
+            set_ready(True)
             set_error(None)
 
             await dispatcher.start_polling(bot, handle_signals=False)
@@ -117,6 +125,56 @@ async def run_bot(bot: Bot, dispatcher: Dispatcher, retry: bool = True) -> None:
             await asyncio.sleep(RETRY_DELAY)
 
 
+async def warm_up_webhook(
+    bot: Bot,
+    dispatcher: Dispatcher,
+    base_url: str,
+    secret: str,
+    ready: asyncio.Event,
+) -> None:
+    """База + getMe + setWebhook с повторами; по готовности поднимаем флаг."""
+    while True:
+        try:
+            await init_db()
+            logger.info("База данных: %s", describe())
+
+            me = await bot.get_me()
+            set_username(me.username)
+
+            await bot.set_webhook(
+                url=f"{base_url}/tg/{secret}",
+                allowed_updates=dispatcher.resolve_used_update_types(),
+                drop_pending_updates=False,
+            )
+            set_error(None)
+            set_ready(True)
+            ready.set()
+            logger.info("Бот готов (webhook): @%s, %s/tg/<secret>", me.username, base_url)
+            return
+        except Exception as error:  # noqa: BLE001
+            set_error(f"инициализация: {error}")
+            logger.exception("Инициализация не удалась — повтор через 15 с")
+            await asyncio.sleep(15)
+
+
+async def keep_alive(url: str) -> None:
+    """Пинг собственного /health: не даёт free-инстансу Render заснуть."""
+    import aiohttp
+
+    interval = max(120, int(os.getenv("KEEPALIVE_INTERVAL") or 600))
+    await asyncio.sleep(120)
+    logger.info("Keep-alive: %s каждые %s с", url, interval)
+
+    async with aiohttp.ClientSession() as session:
+        while True:
+            try:
+                async with session.get(url, timeout=30) as response:
+                    logger.debug("keep-alive: %s", response.status)
+            except Exception as error:  # noqa: BLE001
+                logger.warning("keep-alive не удался: %s", error)
+            await asyncio.sleep(interval)
+
+
 async def run_webhook(
     bot: Bot,
     dispatcher: Dispatcher,
@@ -124,27 +182,27 @@ async def run_webhook(
     secret: str,
     port: int,
 ) -> None:
-    """Webhook-режим: Telegram сам присылает апдейты на наш HTTP-порт."""
-    me = await bot.get_me()
-    set_username(me.username)
+    """Webhook-режим.
+
+    Порт поднимаем **сразу** (чтобы платформа видела живой сервис и не держала
+    запрос минутами), а базу и webhook доготовим в фоне. Пока не готово,
+    Telegram получает 503 и повторяет доставку.
+    """
     set_mode("webhook")
     set_polling(False)
-    set_error(None)
+    set_ready(False)
 
-    url = f"{base_url}/tg/{secret}"
-    await bot.set_webhook(
-        url=url,
-        allowed_updates=dispatcher.resolve_used_update_types(),
-        drop_pending_updates=False,
-    )
-    logger.info("Webhook установлен: %s/tg/<secret> (бот @%s)", base_url, me.username)
-
+    ready = asyncio.Event()
     runner = await start_http_server(
         port,
         bot=bot,
         dispatcher=dispatcher,
         secret=secret,
+        ready=ready,
     )
+    asyncio.create_task(warm_up_webhook(bot, dispatcher, base_url, secret, ready))
+    asyncio.create_task(keep_alive(f"{base_url}/health"))
+
     try:
         await asyncio.Event().wait()  # живём, пока процесс не остановят
     finally:
@@ -158,8 +216,6 @@ async def main() -> None:
     )
 
     settings = get_settings()
-    await init_db()
-    logger.info("База данных: %s", describe())
 
     bot = create_bot()
     dispatcher = Dispatcher(storage=MemoryStorage())
@@ -205,10 +261,12 @@ async def main() -> None:
                 port,
             )
         else:
+            # Polling: база нужна до старта, порт — только для health-check.
+            await init_db()
+            logger.info("База данных: %s", describe())
             if hosted:
                 web_runner = await start_http_server(port)
-            if hosted:
-                logger.info("WEBHOOK_BASE_URL не задан — работаю через polling")
+                logger.warning("WEBHOOK_BASE_URL не задан — работаю через polling")
             await run_bot(bot, dispatcher, retry=hosted)
     finally:
         if web_runner is not None:
