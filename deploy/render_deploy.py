@@ -102,6 +102,7 @@ def build_env_vars(
     database_url: str | None = None,
     allowed_ids: str | None = None,
     allowed_usernames: str | None = None,
+    webhook_base: str | None = None,
 ) -> list[dict[str, str]]:
     env_vars = [
         {"key": "BOT_TOKEN", "value": bot_token},
@@ -113,6 +114,8 @@ def build_env_vars(
         # Пустые значения означают «доступ открыт всем».
         {"key": "ALLOWED_USER_IDS", "value": allowed_ids or ""},
         {"key": "ALLOWED_USERNAMES", "value": allowed_usernames or ""},
+        # Webhook: Telegram сам стучится, поэтому сообщение будит free-инстанс.
+        {"key": "WEBHOOK_BASE_URL", "value": webhook_base or ""},
     ]
     if database_url:
         env_vars.append({"key": "DATABASE_URL", "value": database_url})
@@ -219,6 +222,13 @@ def main() -> int:
     else:
         print("      доступ: ОТКРЫТ для всех (ALLOWED_USER_IDS/ALLOWED_USERNAMES пусты)")
 
+    # Webhook: по умолчанию — стандартный адрес сервиса Render.
+    webhook_base = (
+        (os.getenv("WEBHOOK_BASE_URL") or env_file.get("WEBHOOK_BASE_URL") or "").strip()
+        or f"https://{args.name}.onrender.com"
+    ).rstrip("/")
+    print(f"      webhook: {webhook_base}/tg/<secret>")
+
     plan = args.plan or ("starter" if args.worker else "free")
     db_path = "/var/data/wallet.db" if args.worker else "wallet.db"
 
@@ -238,7 +248,14 @@ def main() -> int:
         api.call(
             "PUT",
             f"/services/{service_id}/env-vars",
-            build_env_vars(bot_token, db_path, database_url, allowed_ids, allowed_usernames),
+            build_env_vars(
+                bot_token,
+                db_path,
+                database_url,
+                allowed_ids,
+                allowed_usernames,
+                webhook_base,
+            ),
         )
         deploy = api.call("POST", f"/services/{service_id}/deploys", {"clearCache": "do_not_clear"}) or {}
         deploy_id = deploy.get("id")
@@ -254,7 +271,12 @@ def main() -> int:
             worker=args.worker,
             plan=plan,
             env_vars=build_env_vars(
-                bot_token, db_path, database_url, allowed_ids, allowed_usernames
+                bot_token,
+                db_path,
+                database_url,
+                allowed_ids,
+                allowed_usernames,
+                webhook_base,
             ),
         )
         service_id = created["service"]["id"]

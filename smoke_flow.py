@@ -184,14 +184,17 @@ def find_callback_data(markup, prefix: str) -> str | None:
     return None
 
 
-async def test_health_server() -> None:
-    """Проверяет HTTP-порт для Render (health-check)."""
+async def test_http_server(bot, dispatcher, session) -> None:
+    """HTTP-порт: health-check, /diag и приём апдейтов через webhook."""
+    import time as time_module
+
     import aiohttp
 
-    from app.webserver import start_health_server
+    from app.webserver import start_http_server
 
     port = 8099
-    runner = await start_health_server(port)
+    secret = "smoke-secret"
+    runner = await start_http_server(port, bot=bot, dispatcher=dispatcher, secret=secret)
     try:
         async with aiohttp.ClientSession() as client:
             async with client.get(f"http://127.0.0.1:{port}/health") as response:
@@ -203,6 +206,37 @@ async def test_health_server() -> None:
                 diag = await response.json()
                 check("diag 200", response.status == 200, str(response.status))
                 check("diag содержит uptime", "uptime_seconds" in diag, str(diag))
+
+            update = {
+                "update_id": 990001,
+                "message": {
+                    "message_id": 99,
+                    "date": int(time_module.time()),
+                    "chat": {"id": CHAT_ID, "type": "private"},
+                    "from": {
+                        "id": CHAT_ID,
+                        "is_bot": False,
+                        "first_name": "Тест",
+                        "username": "smoke_user",
+                    },
+                    "text": "/id",
+                },
+            }
+
+            async with client.post(f"http://127.0.0.1:{port}/tg/{secret}", json=update) as response:
+                check("webhook 200", response.status == 200, str(response.status))
+
+            async with client.post(
+                f"http://127.0.0.1:{port}/tg/wrong-secret", json=update
+            ) as response:
+                check("webhook 403 на чужой secret", response.status == 403, str(response.status))
+
+        await asyncio.sleep(0.5)
+        check(
+            "webhook обработал апдейт",
+            "Ваши данные в Telegram" in session.recent_texts(5),
+            session.recent_texts(5)[:80],
+        )
     finally:
         await runner.cleanup()
 
@@ -389,7 +423,7 @@ async def main() -> None:
     await flow.text("/clear")
     check("повторная очистка не нужна", "очищать нечего" in session.last_text(), session.last_text()[:80])
 
-    await test_health_server()
+    await test_http_server(bot, dispatcher, session)
     await bot.session.close()
 
     print("\n" + "=" * 60)

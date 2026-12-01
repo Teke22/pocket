@@ -11,13 +11,23 @@ import time
 STATE: dict[str, object] = {
     "started_at": time.time(),
     "bot_username": None,
+    "mode": None,
     "polling": False,
     "last_error": None,
     "last_error_at": None,
     "access_restricted": None,
     "allowed_ids": [],
     "allowed_usernames": [],
+    "last_update_at": None,
 }
+
+_MODE_POLLING = "polling"
+_MODE_WEBHOOK = "webhook"
+
+
+def set_mode(mode: str) -> None:
+    """``polling`` или ``webhook`` — видно в /diag."""
+    STATE["mode"] = mode
 
 
 def set_polling(active: bool) -> None:
@@ -26,6 +36,11 @@ def set_polling(active: bool) -> None:
 
 def set_username(username: str | None) -> None:
     STATE["bot_username"] = username
+
+
+def mark_update() -> None:
+    """Фиксирует приём апдейта (видно в /diag как seconds_since_update)."""
+    STATE["last_update_at"] = time.time()
 
 
 def set_error(message: str | None) -> None:
@@ -57,6 +72,7 @@ def snapshot() -> dict[str, object]:
         "started_at": STATE["started_at"],
         "uptime_seconds": int(time.time() - float(STATE["started_at"])),
         "bot_username": STATE["bot_username"],
+        "mode": STATE["mode"],
         "polling": STATE["polling"],
         "last_error": STATE["last_error"],
         "access": {
@@ -68,4 +84,6 @@ def snapshot() -> dict[str, object]:
     }
     if STATE["last_error_at"]:
         data["seconds_since_error"] = int(time.time() - float(STATE["last_error_at"]))
+    if STATE["last_update_at"]:
+        data["seconds_since_update"] = int(time.time() - float(STATE["last_update_at"]))
     return data

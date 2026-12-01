@@ -1,17 +1,19 @@
 """Точка входа: запуск телеграм-бота «карманный бухгалтер».
 
-Локально работает как обычный polling-процесс. На хостинге (Render web service)
-дополнительно поднимает HTTP-порт из $PORT: ``/health`` для платформы и
-``/diag`` с состоянием бота.
+Два режима:
 
-Сетевые ошибки и неверный токен не убивают процесс: бот пишет причину в лог и
-в ``/diag`` и повторяет попытку раз в минуту — сервис остаётся живым и
-диагностируемым.
+* **webhook** — если задан ``WEBHOOK_BASE_URL`` и есть ``$PORT`` (хостинг).
+  Telegram сам стучится на ``/tg/<secret>``, поэтому сообщение будит спящий
+  инстанс Render;
+* **polling** — локальная разработка (и хостинг без webhook).
+
+HTTP-сервер также отдаёт ``/health``, ``/diag`` и ``/dbcheck``.
 """
 
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import logging
 import os
 import sys
@@ -27,13 +29,18 @@ from app.config import get_settings
 from app.db import close as close_db
 from app.db import init_db
 from app.handlers import build_router
-from app.state import set_access, set_error, set_polling, set_username
+from app.state import set_access, set_error, set_mode, set_polling, set_username
 from app.storage import describe
-from app.webserver import start_health_server
+from app.webserver import start_http_server
 
 logger = logging.getLogger(__name__)
 
 RETRY_DELAY = 60
+
+
+def webhook_secret(token: str) -> str:
+    """Секрет пути webhook — детерминированный и непредсказуемый."""
+    return hashlib.sha256(token.encode("utf-8")).hexdigest()[:32]
 
 
 async def on_error(event: ErrorEvent) -> None:
@@ -55,7 +62,7 @@ async def on_error(event: ErrorEvent) -> None:
 
 
 async def run_bot(bot: Bot, dispatcher: Dispatcher, retry: bool = True) -> None:
-    """Запускает polling с перезапуском при сетевых/авторизационных сбоях.
+    """Polling с перезапуском при сетевых/авторизационных сбоях.
 
     ``retry=False`` (локальный запуск) — при ошибке сразу выходим с понятным
     сообщением, чтобы не крутить бесконечные попытки в консоли.
@@ -64,11 +71,10 @@ async def run_bot(bot: Bot, dispatcher: Dispatcher, retry: bool = True) -> None:
         try:
             me = await bot.get_me()
             set_username(me.username)
-            logger.info("Бот запущен: @%s", me.username)
+            logger.info("Бот запущен (polling): @%s", me.username)
 
             # drop_pending_updates=False: сообщения, отправленные пока инстанс
-            # спал (free-план Render), обработаются после пробуждения, а не
-            # потеряются.
+            # спал, обработаются после пробуждения, а не потеряются.
             await bot.delete_webhook(drop_pending_updates=False)
             set_polling(True)
             set_error(None)
@@ -111,6 +117,40 @@ async def run_bot(bot: Bot, dispatcher: Dispatcher, retry: bool = True) -> None:
             await asyncio.sleep(RETRY_DELAY)
 
 
+async def run_webhook(
+    bot: Bot,
+    dispatcher: Dispatcher,
+    base_url: str,
+    secret: str,
+    port: int,
+) -> None:
+    """Webhook-режим: Telegram сам присылает апдейты на наш HTTP-порт."""
+    me = await bot.get_me()
+    set_username(me.username)
+    set_mode("webhook")
+    set_polling(False)
+    set_error(None)
+
+    url = f"{base_url}/tg/{secret}"
+    await bot.set_webhook(
+        url=url,
+        allowed_updates=dispatcher.resolve_used_update_types(),
+        drop_pending_updates=False,
+    )
+    logger.info("Webhook установлен: %s/tg/<secret> (бот @%s)", base_url, me.username)
+
+    runner = await start_http_server(
+        port,
+        bot=bot,
+        dispatcher=dispatcher,
+        secret=secret,
+    )
+    try:
+        await asyncio.Event().wait()  # живём, пока процесс не остановят
+    finally:
+        await runner.cleanup()
+
+
 async def main() -> None:
     logging.basicConfig(
         level=logging.INFO,
@@ -148,14 +188,28 @@ async def main() -> None:
         logger.info("Использую прокси: %s", settings.proxy)
 
     # Render (web service) передаёт порт в $PORT и ждёт, что мы его слушаем.
-    web_runner = None
-    port = (os.getenv("PORT") or "").strip()
-    hosted = port.isdigit()
-    if hosted:
-        web_runner = await start_health_server(int(port))
+    port_raw = (os.getenv("PORT") or "").strip()
+    hosted = port_raw.isdigit()
+    port = int(port_raw) if hosted else 0
 
+    set_mode("webhook" if (hosted and settings.webhook_base) else "polling")
+
+    web_runner = None
     try:
-        await run_bot(bot, dispatcher, retry=hosted)
+        if hosted and settings.webhook_base:
+            await run_webhook(
+                bot,
+                dispatcher,
+                settings.webhook_base,
+                webhook_secret(settings.token),
+                port,
+            )
+        else:
+            if hosted:
+                web_runner = await start_http_server(port)
+            if hosted:
+                logger.info("WEBHOOK_BASE_URL не задан — работаю через polling")
+            await run_bot(bot, dispatcher, retry=hosted)
     finally:
         if web_runner is not None:
             await web_runner.cleanup()

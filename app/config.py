@@ -23,6 +23,8 @@ class Settings:
     token: str
     tz: tzinfo
     proxy: str | None = None
+    #: Внешний адрес сервиса для webhook (если задан — webhook вместо polling).
+    webhook_base: str | None = None
     #: Кому разрешено пользоваться ботом (пусто — доступ открыт всем).
     allowed_ids: frozenset[int] = field(default_factory=frozenset)
     allowed_usernames: frozenset[str] = field(default_factory=frozenset)
@@ -77,10 +79,12 @@ def get_settings() -> Settings:
 
     tz_name = (os.getenv("TIMEZONE") or DEFAULT_TIMEZONE).strip() or DEFAULT_TIMEZONE
     proxy = (os.getenv("PROXY_URL") or "").strip() or None
+    webhook_base = (os.getenv("WEBHOOK_BASE_URL") or "").strip() or None
     return Settings(
         token=token,
         tz=_load_timezone(tz_name),
         proxy=proxy,
+        webhook_base=webhook_base.rstrip("/") if webhook_base else None,
         allowed_ids=parse_ids(os.getenv("ALLOWED_USER_IDS")),
         allowed_usernames=parse_usernames(os.getenv("ALLOWED_USERNAMES")),
     )
