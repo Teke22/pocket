@@ -202,6 +202,12 @@ ALLOWED_USERNAMES=Dimitrov_d8
 health https://pocket-wallet-bot.onrender.com/health ·
 диагностика https://pocket-wallet-bot.onrender.com/diag
 
+На Render включён **webhook** (`WEBHOOK_BASE_URL`): Telegram сам присылает
+апдейты на `/tg/<secret>`, и это сообщение будит спящий free-инстанс. Без
+webhook (polling) спящий сервис сообщения не получает — именно из-за этого бот
+раньше «молчал». Первый ответ после сна может прийти через 20–40 секунд
+(холодный старт Render); `/diag` показывает `mode` и `seconds_since_update`.
+
 Проект готов к Render: есть Blueprint [`render.yaml`](render.yaml:1), `run.py`
 поднимает HTTP-порт из `$PORT` с `/health`, а базу можно положить на
 постоянный диск. Полная инструкция и текущий статус — в
